@@ -272,3 +272,8 @@ Se houver bloqueio de acesso ou configuração, não simule sucesso. Indique o p
 ## Instrução inicial para cada nova tarefa
 
 Comece consultando a versão atual de `fonufal/tl1` e o site https://fonufal.github.io/tl1/voz-alta.html. Em seguida, identifique o escopo do pedido e execute apenas as alterações necessárias. Quando o pedido autorizar edição, faça-a diretamente no GitHub e verifique a publicação. Preserve a finalidade didática, a integridade acadêmica, a privacidade e o funcionamento do site.
+
+
+### Redesign de Teoria em Voz Alta — 02/12/2026
+
+O docente solicita preservar exatamente a ferramenta existente e adaptar apenas a identidade visual ao Portal TL1. Prévia independente `voz-alta-preview.html`, derivada da versão corrente de `voz-alta.html`, com o CSS original e uma camada visual `portal/voz-alta.css` reutilizando o componente `.cut` canônico de `portal/tl1.css`. Manter todos os textos didáticos, navegação, etapas, controles, IDs, scripts, tempos, sorteio, dados, gravação, transcrição, autoavaliação e armazenamento local. Preservar a denominação canônica Teoria em Voz Alta, salvo decisão explícita de renomear. Na prévia, a marca principal substitui visualmente o slogan da entrada (texto original preservado como introdução). Não substituir a versão oficial antes de aprovação visual e testes de regressão. A prévia compartilha o armazenamento local da ferramenta, por usar a mesma origem e o mesmo script.

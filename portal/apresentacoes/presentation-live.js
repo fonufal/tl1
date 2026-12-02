@@ -7,7 +7,7 @@ const id=(route,...parts)=>[route,...parts.map(encodeURIComponent)].join('/');
 const link=(route,label)=>'<a class="secondary" href="#'+esc(route)+'">'+esc(label)+' ↗</a>';
 const button=(label,key,primary=false,off=false)=>'<button type="button" id="'+key+'" class="'+(primary?'primary':'secondary')+'"'+(off?' disabled':'')+'>'+esc(label)+'</button>';
 let ctx=null,activeView=null,epoch=0,unsub=null,serverClock=null;
-const heading=(h,m='')=>(m?'<p class="meta">'+esc(m)+'</p>':'')+'<h1 class="long"><span class="cut" data-word="'+esc(h)+'">'+esc(h)+'</span></h1>';
+const heading=(h,m='')=>(m?'<p class="meta">'+esc(m)+'</p>':'')+'<h1 class="long" aria-label="'+esc(h)+'"><span class="cut" data-word="'+esc(h)+'">'+esc(h)+'</span></h1>';
 function set(markup,cls=''){
  let section=stage.firstElementChild;
  if(cls==='projection'&&section===document.fullscreenElement&&section?.classList.contains('projection'))section.innerHTML=markup;

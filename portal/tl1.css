@@ -34,3 +34,26 @@ body:has(#landing:not([hidden]))>main{display:grid;grid-template-rows:minmax(0,1
 /* Recorte tipográfico canônico, aprovado pelo docente em 02/12/2026. */
 .cut,#landing .hero .cut{--gap:.10em;--shift:.19em}
 @media(max-width:850px){.cut,#landing .hero .cut{--gap:.09em;--shift:.16em}}
+
+/* Página inicial da área do estudante. Identidade tipográfica canônica. */
+.preview-actions{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap}.preview-actions a{padding:5px 0}
+#preview:has(#home:not([hidden]))>.nav{display:none}
+#preview:has(#home:not([hidden])){flex:1;display:flex;flex-direction:column}
+.student-home{flex:1;display:grid;align-items:center;padding:clamp(28px,5vh,72px) 0}
+.student-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(28px,5vw,88px);align-items:center;width:100%;max-width:1240px;margin-inline:auto}
+.student-intro{min-width:0}.student-context{margin:0 0 12px;font-size:11px}
+#home-title{font-size:clamp(58px,9vw,138px);margin:0 0 clamp(24px,4vh,54px);line-height:1.02}
+.home-notice{border-top:1px solid var(--ink);padding:14px 0 0;max-width:510px}
+.notice-label{display:flex;justify-content:space-between;gap:10px;font-size:11px;font-weight:700;letter-spacing:.05em;color:var(--muted)}
+.home-notice h2{font-size:clamp(23px,2.5vw,36px);margin:18px 0 12px}
+.home-notice h2 a{display:flex;align-items:baseline;justify-content:space-between;gap:10px}.home-notice h2 a span{font-size:17px;font-weight:400}
+.home-notice p{max-width:45ch;line-height:1.55;margin:0 0 16px}
+.archive-link{display:inline-flex;gap:10px;align-items:center;font-size:13px;font-weight:600;border-bottom:1px solid var(--rule);padding-bottom:4px}
+.student-index{border-top:1px solid var(--ink);min-width:0}
+.student-index>a{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--rule);padding:clamp(11px,1.6vh,18px) 0;min-height:50px}
+.student-index strong{display:block;font-size:clamp(16px,1.7vw,24px);letter-spacing:-.045em;line-height:1.15}.student-index small{display:block;font-size:13px;color:var(--muted);margin-top:5px;line-height:1.35}.student-index>a>span{font-size:21px;flex:none}
+.student-index>a:hover{text-decoration:none}.student-index>a:hover strong,.student-index>a:hover>span{color:var(--blue)}
+.student-index .student-sigaa strong{font-size:15px;letter-spacing:0}
+@media(min-width:851px){body:has(#preview:not([hidden]))>.top,body:has(#preview:not([hidden]))>main,body:has(#preview:not([hidden]))>.foot{margin-block:0;margin-inline:auto}body:has(#preview:not([hidden]))>main{align-self:stretch}}
+@media(max-width:850px){.student-grid{grid-template-columns:1fr;gap:24px}.student-home{padding:24px 0 20px}#home-title{font-size:clamp(48px,12vw,82px);margin:0 0 20px}.home-notice{max-width:none}.home-notice h2{margin:12px 0 8px}.student-index>a{padding:12px 0}.student-index strong{font-size:18px}.student-index small{font-size:12px;margin-top:3px}.preview-actions{gap:6px 12px}.student-context{margin-bottom:6px}}
+@media(max-width:480px){.previewbar{align-items:flex-start;gap:8px}.preview-actions{justify-content:flex-end}.preview-actions a{padding:0}.student-home{padding-top:16px}.student-grid{gap:20px}.home-notice p{font-size:15px;margin-bottom:12px}.student-index>a{padding:9px 0}.student-index strong{font-size:17px}.student-index>a>span{font-size:18px}}

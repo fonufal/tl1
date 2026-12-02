@@ -1,0 +1,7 @@
+#private[hidden],#landing[hidden],#private [hidden]{display:none!important}
+#notice-form{display:grid;gap:.7rem;max-width:44rem;margin-top:1.6rem}
+#notice-form :is(input:not([type=checkbox]),textarea,select),#class-choice{font:inherit;color:inherit;padding:.35rem}
+#notice-form label{font-weight:650}
+.notice p,.home-notice p{white-space:pre-wrap;overflow-wrap:anywhere}
+#portal-status:empty,#notice-status:empty{display:none}
+.preview-actions{flex-wrap:wrap}

@@ -198,7 +198,9 @@ match /portalV2Classes/{c}/presentationRounds/{r} {
       return d.phase == 'rating' && d.peer == true && d.activityId == round.activityId
         && d.roundId == r && d.sessionId == round.sessionId && d.topicId == round.topicId
         && request.time >= round.openedAt && request.time < round.openedAt + duration.value(round.seconds,'s')
-        && pEligible(c, round.activityId) && !pOwnTopic(c, round.activityId, round.topicId);
+        && get(pActivity(c, round.activityId)).data.published == true
+            && (!exists(pClaim(c, round.activityId, request.auth.uid))
+              || get(pClaim(c, round.activityId, request.auth.uid)).data.topicId != round.topicId);
     }
     allow get: if presentationsEnabled() && (portalAdmin() || (portalMember(c) && u == request.auth.uid));
     allow list: if presentationsEnabled() && portalAdmin();

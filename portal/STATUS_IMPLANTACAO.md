@@ -25,3 +25,10 @@ Base técnica inspecionada em `b13d39ed2779a739a5fea870b8c906540d0b208d`. `node 
 - Console Firebase: a sessão disponível pediu ingresso Google; não foi confirmada a identidade autorizada nem comparado o ruleset ativo. A produção permanece intocada.
 - Drive institucional: raiz e estrutura da oferta localizaram-se; os diretórios indicados de plano/calendário e listas/grupos não retornaram arquivos acessíveis na consulta inicial. Datas, matrículas e atribuições não foram presumidas. Nenhum dado pessoal lido para publicação ou importado.
 - A encenação no emulador permanece separada do site vigente. Módulos candidatos em revisão, sem ativação de configuração, QR nem mudança no SIGAA.
+
+### Candidatos isolados e verificações de interface
+
+- Apresentações [#4](https://github.com/fonufal/tl1/pull/4), Frequência [#2](https://github.com/fonufal/tl1/pull/2), Teoria em Voz Alta [#1](https://github.com/fonufal/tl1/pull/1) e Em questão [#3](https://github.com/fonufal/tl1/pull/3) têm propostas no repositório. Não foram promovidas às rotas vigentes.
+- Base integrada: 30/30 testes de lógica e regressão; interface candidata exercitada em Chromium desktop e móvel simulado com perfis fictícios (portal, Em questão e Frequência). Isto não comprova autenticação real, geolocalização em sala nem compatibilidade com Safari iOS/Chrome Android físicos.
+- Conferência HTTP no GitHub Pages: raiz, Apresentações e quiz legados, Teoria em Voz Alta e os dois endereços dos QR responderam 200. O HTTP 200 dos QR não indica presença ativa. Nenhum corte efetuado.
+- Frequência: candidato administrativo com auditoria, consulta e exportação; registro automático continua bloqueado. Não foi confirmado serviço institucional para tratamento transitório de posição ou correspondência com importação SIGAA.

@@ -12,3 +12,5 @@
 | SIGAA / Drive | Fontes consultadas; nenhuma alteração institucional ou migração de dados realizada |
 
 Roteiro: [IMPLEMENTACAO_FINAL.md](IMPLEMENTACAO_FINAL.md).
+
+QR Codes permanentes gerados em PNG, ambos decodificados com OpenCV e conferidos com os URLs aprovados. Arquivos `frequencia/qr-inicio.png` e `frequencia/qr-fim.png`. Os endpoints continuam inativos até homologação.

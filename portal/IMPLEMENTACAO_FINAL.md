@@ -45,3 +45,7 @@
 - Somente depois de cada módulo passar aceite: integrar rota real mantendo URLs já usadas, atualizar cache busting, redirecionamentos, sem páginas de demo acessíveis pelo fluxo normal. Manter previews fora de produção e rotuladas, sem dados reais; não ativar QR antes do teste. Conservar acesso legado e mecanismo de rollback. Verificar o site publicado no navegador (não só commit) e a persistência cross-device. Não realizar submissão de notas/faltas no SIGAA sem conferência. 
 - Entrega: registrar em `portal/STATUS_IMPLANTACAO.md` data/commit, ambiente, decisões, teste/resultado/evidência sanitizada, status por módulo (implementado/testado/bloqueado), quotas observadas, URLs reais docente/estudante/projeção, arquivos e regras efetivamente implantados, rollback, pendências e menor intervenção necessária. Atualizar Prompt Mestre e handoff com estado verificado. Registrar documentação permanente na pasta TL1/05_Portal_e_Ferramentas e registros específicos no semestre, sem duplicar materiais. 
 - Não parar após descrever plano. Executar operações possíveis; quando uma credencial/autorização manual for indispensável, indicar ação exata ao professor e continuar as etapas independentes. Não inventar resultado. Não declarar portal funcional até todos os fluxos obrigatórios passarem. 
+
+## Anexo — QR Codes permanentes
+
+Os arquivos `frequencia/qr-inicio.png` e `frequencia/qr-fim.png` já estão no repositório e foram decodificados com sucesso. Reutilizar nos slides sem alterar o destino; não ativar os endpoints antes da homologação da frequência.

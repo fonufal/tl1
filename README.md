@@ -1,10 +1,14 @@
-# Teoria em Voz Alta
+# Portal TL1
+
+Entrada: https://fonufal.github.io/tl1/ · prévia: https://fonufal.github.io/tl1/?preview=1#home
+
+## Teoria em Voz Alta
 
 Site didático para leitura acadêmica, preparação e prática oral na disciplina Teoria Linguística 1 da FALE/UFAL.
 
 ## Acesso
 
-- GitHub Pages: https://fonufal.github.io/tl1/
+- GitHub Pages: https://fonufal.github.io/tl1/voz-alta.html
 - Repositório: https://github.com/fonufal/tl1
 
 ## Fluxo da atividade
@@ -19,7 +23,7 @@ A gravação da explicação e a triagem formativa são opcionais. O áudio perm
 
 ## Estrutura
 
-- `index.html`: interface e páginas;
+- `voz-alta.html`: interface e páginas;
 - `data/conceitos.js`: glossário, fontes e relações;
 - `data/leituras.js`: percursos de leitura;
 - `assets/js/app.js`: sorteio, etapas, cronômetro, gravação e histórico local;

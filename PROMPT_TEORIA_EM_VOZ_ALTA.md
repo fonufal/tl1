@@ -10,7 +10,7 @@ Trabalhe diretamente no repositório oficial do GitHub e entregue as alteraçõe
 - GitHub: **https://github.com/fonufal/tl1**
 - Branch de publicação: **`main`**
 - Origem do GitHub Pages: **Deploy from a branch → `main` → `/(root)`**
-- Site público: **https://fonufal.github.io/tl1/**
+- Site público: **https://fonufal.github.io/tl1/voz-alta.html**
 - Nome: **Teoria em Voz Alta**
 - Contexto: Teoria Linguística 1 — FALE/UFAL
 
@@ -43,7 +43,7 @@ Não afirme que algo foi publicado apenas porque um arquivo foi enviado ao repos
 
 Antes de editar, confirme a estrutura atual. Na versão vigente, os principais arquivos são:
 
-- `index.html`: estrutura, seções, textos de interface e metadados;
+- `voz-alta.html`: estrutura, seções, textos de interface e metadados;
 - `assets/css/styles.css`: identidade visual, layout, responsividade e estados;
 - `assets/js/app.js`: fluxo da atividade, cronômetros, sorteio, gravação, transcrição e avaliação;
 - `data/conceitos.js`: tópicos, glossário e relações conceituais;
@@ -79,13 +79,13 @@ A publicação vigente é feita diretamente da branch, sem workflow personalizad
 - **Branch:** `main`
 - **Folder:** `/(root)`
 - **HTTPS:** ativado
-- **URL esperada:** https://fonufal.github.io/tl1/
+- **URL esperada:** https://fonufal.github.io/tl1/voz-alta.html
 
 Não recrie `.github/workflows/pages.yml` e não mude a origem para GitHub Actions sem necessidade técnica comprovada e autorização.
 
 Se o site não publicar:
 
-1. confirme que `index.html` está na raiz;
+1. confirme que `voz-alta.html` e a entrada do Portal `index.html` estão na raiz;
 2. confira Settings → Pages → Build and deployment;
 3. confirme `main` e `/(root)`;
 4. verifique se o commit aparece na `main`;
@@ -271,4 +271,4 @@ Se houver bloqueio de acesso ou configuração, não simule sucesso. Indique o p
 
 ## Instrução inicial para cada nova tarefa
 
-Comece consultando a versão atual de `fonufal/tl1` e o site https://fonufal.github.io/tl1/. Em seguida, identifique o escopo do pedido e execute apenas as alterações necessárias. Quando o pedido autorizar edição, faça-a diretamente no GitHub e verifique a publicação. Preserve a finalidade didática, a integridade acadêmica, a privacidade e o funcionamento do site.
+Comece consultando a versão atual de `fonufal/tl1` e o site https://fonufal.github.io/tl1/voz-alta.html. Em seguida, identifique o escopo do pedido e execute apenas as alterações necessárias. Quando o pedido autorizar edição, faça-a diretamente no GitHub e verifique a publicação. Preserve a finalidade didática, a integridade acadêmica, a privacidade e o funcionamento do site.

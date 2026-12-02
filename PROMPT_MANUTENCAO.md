@@ -278,7 +278,7 @@ Prefira módulos pequenos, independentes e reutilizáveis, que possam ser ligado
 Repositório e site:
 
 - repositório: `fonufal/tl1`;
-- site público: https://fonufal.github.io/tl1/.
+- site público: https://fonufal.github.io/tl1/voz-alta.html.
 
 Para qualquer tarefa técnica ou editorial específica desse módulo, consulte obrigatoriamente:
 
@@ -420,3 +420,8 @@ Preserve:
 - os módulos específicos como sistemas independentes quando isso reduzir manutenção.
 
 Escolha a solução mais simples que resolva bem o problema, preserve rigor acadêmico e acessibilidade e possa ser mantida nos próximos semestres.
+
+
+## Fase visual de 02/12/2026
+
+A raiz https://fonufal.github.io/tl1/ é a entrada permanente do portal. A prévia de design é pública e fictícia; não é área autenticada. Ver `portal/ENCAMINHAMENTO_DOT.md`. A identidade aprovada usa recorte horizontal e deslocamento lateral das letras, preto/cinza/branco natural e linha azul fina. Preservar essa identidade, sem slogans, ornamentos ou cards coloridos.

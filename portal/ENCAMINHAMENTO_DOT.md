@@ -1,0 +1,14 @@
+# Portal TL1 — fase visual (02/12/2026)
+
+A raiz passa a ser a entrada institucional do Portal TL1. Identidade aprovada: preto, branco natural, cinza e azul elétrico; título com recorte geométrico horizontal, metade inferior transladada lateralmente, intervalo vertical mínimo, uma linha azul. CSS compartilhado, sem bibliotecas de UI. A prévia pública é explícita e usa exclusivamente dados fictícios, não representa autenticação. As unidades exibidas provêm de data/conceitos.js; ainda não constituem programação oficial de aulas.
+
+Teoria em Voz Alta permanece no mesmo diretório, em voz-alta.html; CSS, JS, dados e localStorage preservados. Âncoras antigas de raiz são encaminhadas. O endereço sem âncora agora abre o portal, por decisão do docente. Apresentações e quiz anterior não modificados. A antiga proposta editorial foi preservada em portal/estudo-editorial.html.
+
+## Encaminhamento ao DOT (não implementado nesta fase)
+- Autenticação Google compartilhada via Firebase existente, vínculo independente da reserva de tópico, autorização no backend por turma/semestre e papel; testar login, saída, retorno ao QR e acesso indevido. Não publicar dados estudantis no GitHub.
+- Configuração semestral sem editar código; calendário opcional; validar classificação das leituras com programa oficial e permissões dos textos no Drive.
+- Apresentações configuráveis: individual/grupo, duração, tópicos ou DOI de artigos de Cadernos de Linguística, transações para exclusividade, cronômetro e avaliação por pares opcionais; preservar dados e URLs existentes.
+- Frequência: duas chamadas por encontro de quatro tempos, QR temporário validado no servidor, confirmação após gravação, idempotência, correções auditadas, histórico individual, matriz e exportação conforme SIGAA (não presumir importação direta).
+- Em questão: hipótese, evidência, aplicação, reconsideração e confiança opcional; resultados agregados apenas após encerramento da resposta; sem ranking, bônus por velocidade ou nota automática. Discussão oral não obrigatória. Revisar questões com docente.
+- Avisos por turma, cópia para SIGAA; painel docente com autorização real; segregação por oferta, retenção e acessibilidade. Homologar regras combinadas existentes antes de produção.
+- Aplicar a mesma identidade a módulos após aprovação visual; testar 320–1440px, zoom, teclado, leitores de tela, contraste, fluxo completo, console, regressões e publicação.

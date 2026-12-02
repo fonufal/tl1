@@ -446,7 +446,15 @@ service cloud.firestore {
       }
       match /quizLive/{id} {
         allow get: if id == 'current' && (portalAdmin() || portalMember(classId));
-        allow list, write: if portalAdmin();
+        allow list, create, delete: if portalAdmin();
+        allow update: if portalAdmin() && (
+          !(resource.data.phase == 'question'
+            && request.resource.data.phase == 'question'
+            && resource.data.runId == request.resource.data.runId
+            && resource.data.stepId == request.resource.data.stepId
+            && request.resource.data.seconds > resource.data.seconds)
+          || request.time < resource.data.openedAt + duration.value(resource.data.seconds, 's')
+        );
       }
       match /quizRuns/{runId} {
         allow read, write: if portalAdmin();
@@ -504,6 +512,7 @@ service cloud.firestore {
           allow get: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid);
           allow list, update, delete: if portalAdmin();
           allow create: if portalMember(classId) && uid == request.auth.uid
+            && exists(/databases/$(database)/documents/portalV2Classes/$(classId)/attendanceSchedule/$(windowId))
             && request.resource.data.keys().hasOnly(['reason','createdAt'])
             && request.resource.data.reason is string
             && request.resource.data.reason.size() > 0

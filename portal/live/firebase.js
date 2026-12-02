@@ -46,9 +46,9 @@ export async function context(){
  if(!admin&&!classes.length)throw Error('Nenhuma matrícula ativa encontrada. Procure a monitoria.');
  return {uid:u.uid,admin,classes,email};
 }
-export function watchLive(classId,next,error){return onSnapshot(current(classId),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache){next(null,true);return}next(s.exists()?s.data():null,false)},error)}
+export function watchLive(classId,next,error){return onSnapshot(current(classId),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache||s.metadata.hasPendingWrites){next(null,true);return}next(s.exists()?s.data():null,false)},error)}
 export async function saveDraft(pkg,seconds=90,scope='TODAS'){
- validateActivity(pkg);if(!Number.isInteger(seconds)||seconds<10||seconds>600)throw Error('Tempo inválido.');
+ validateActivity(pkg);if(new TextEncoder().encode(JSON.stringify(pkg)).length>400000)throw Error('Pacote excede o limite seguro.');if(!Number.isInteger(seconds)||seconds<10||seconds>600)throw Error('Tempo inválido.');
  const ref=doc(collection(db,'portalV2Activities'));await setDoc(ref,{package:pkg,defaultSeconds:seconds,scope,status:'draft',createdAt:serverTimestamp(),createdBy:user().uid});return ref.id;
 }
 export async function listActivities(){return (await getDocsFromServer(collection(db,'portalV2Activities'))).docs.map(x=>({id:x.id,...x.data()}))}
@@ -61,6 +61,7 @@ export async function activate(classId,activityId){
   if(a.data().scope!=='TODAS'&&a.data().scope!==classId)throw Error('Atividade não destinada a esta turma.');
   if(l.exists()&&!['ended','idle'].includes(l.data().phase))throw Error('Já existe uma sessão ativa.');
   const items=validateActivity(a.data().package);
+  if(new TextEncoder().encode(JSON.stringify(items)).length>400000)throw Error('Sequência excede o limite seguro.');
   tx.set(rr,{activityId,title:a.data().package.title,items,defaultSeconds:a.data().defaultSeconds,index:-1,createdAt:serverTimestamp(),status:'active'});
   tx.set(current(classId),{runId:rr.id,title:a.data().package.title,total:items.length,phase:'lobby',index:-1,updatedAt:serverTimestamp()});
  });return rr.id;
@@ -118,6 +119,10 @@ export async function saveLocation(classId,id,{name,latitude,longitude,accuracy,
  if(!name?.trim()||!Number.isFinite(latitude)||Math.abs(latitude)>90||!Number.isFinite(longitude)||Math.abs(longitude)>180||!Number.isFinite(accuracy)||accuracy<0||!Number.isFinite(radius)||radius<=accuracy)throw Error('Localização ou precisão insuficiente.');
  await setDoc(cls(classId,'locations',id),{name:name.trim(),latitude,longitude,accuracy,radius,updatedAt:serverTimestamp(),updatedBy:user().uid});
 }
+export async function saveStudySession({id,unit,concept,rating}){
+ const u=user();if(!id||id.includes('/')||!['review','partial','secure'].includes(rating))throw Error('Sessão inválida.');const ref=doc(db,'portalV2Study',u.uid,'sessions',id);const existing=await getDocFromServer(ref);if(!existing.exists())await setDoc(ref,{unit,concept,rating,createdAt:serverTimestamp()});return (await getDocFromServer(ref)).exists();
+}
+export async function ownStudy(){return (await getDocsFromServer(collection(db,'portalV2Study',user().uid,'sessions'))).docs.map(x=>({id:x.id,...x.data()}))}
 export async function requestAttendanceReview(classId,windowId,reason){
  await setDoc(cls(classId,'attendanceSchedule',windowId,'reviewRequests',user().uid),{reason:reason.trim(),createdAt:serverTimestamp()});
 }

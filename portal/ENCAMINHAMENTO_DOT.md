@@ -115,3 +115,5 @@ Prévia de EM QUESTÃO e Apresentações inclui navegação e exemplos fictício
 ### Implementação integral — execução autorizada e homologação (02/12/2026)
 
 Usar como ponto de partida `portal/live/README.md`, `portal/live/firestore.candidate.rules` e o roteiro `portal/IMPLEMENTACAO_FINAL.md`. O código candidato adiciona namespace privado separado, autenticação e vinculação institucional, operações reais do quiz, cadastro de local, históricos e utilitários testáveis. Não ativar configuração nem implantar regras antes de testes; não substituir interfaces aprovadas pelo piloto técnico. Manter versões legadas e dados; integração por etapas, com critérios de aceite e rollback. Não declarar integração concluída com base em mocks, commit ou sintaxe. O DOT deve efetivamente executar implantação e testes cruzados, resolver bloqueios de acesso com mínima intervenção docente, e registrar evidências por módulo.
+
+**Executar agora o roteiro [IMPLEMENTACAO_FINAL.md](IMPLEMENTACAO_FINAL.md), não apenas responder com plano.** Atualizar [STATUS_IMPLANTACAO.md](STATUS_IMPLANTACAO.md) com evidências de aceite, pendências e rollback. Preservar as versões anteriores até homologação.

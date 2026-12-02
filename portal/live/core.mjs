@@ -50,7 +50,7 @@ export function capturePosition(){
  });
 }
 export function summarizeOwn(items,responses){
- let sent=0,evaluated=0,correct=0;const byUnit={};
- for(const item of items){const a=responses[item.id];if(!a||!Number.isInteger(a.choice)||a.choice<0||a.choice>=item.options.length)continue;sent++;if(item.type==='hypothesis')continue;evaluated++;const ok=a.choice===item.correct;if(ok)correct++;const u=byUnit[item.unit]??={answered:0,correct:0};u.answered++;if(ok)u.correct++;}
- return {steps:items.length,sent,missing:items.length-sent,evaluated,correct,byUnit};
+ let sent=0,evaluated=0,correct=0;const units=new Map();
+ for(const item of items){const a=responses[item.id];if(!a||!Number.isInteger(a.choice)||a.choice<0||a.choice>=item.options.length)continue;sent++;if(item.type==='hypothesis')continue;evaluated++;const ok=a.choice===item.correct;if(ok)correct++;const u=units.get(item.unit)||{answered:0,correct:0};units.set(item.unit,u);u.answered++;if(ok)u.correct++;}
+ return {steps:items.length,sent,missing:items.length-sent,evaluated,correct,byUnit:Object.fromEntries(units)};
 }

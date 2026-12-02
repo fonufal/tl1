@@ -18,7 +18,17 @@ function save(){try{localStorage.setItem(studyStore,JSON.stringify(state));retur
 if(document.getElementById('study-sync')){
  window.TL1VoiceStudy={
   readLegacy:()=>readStudy(storeKey),
-  useAccount(uid){studyStore=uid?storeKey+':'+encodeURIComponent(uid):storeKey;state=readStudy(studyStore);renderStudy()}
+  useAccount(uid){
+   const next=uid?storeKey+':'+encodeURIComponent(uid):storeKey;
+   if(studyStore!==next){
+    if(mediaRecorder){mediaRecorder.onstop=null;mediaRecorder.ondataavailable=null}
+    if(recognition){recognition.onresult=null;recognition.onerror=null}
+    stopRecording(true);
+    studyStore=next;state=readStudy(studyStore);
+    renderChallenge(makeChallenge($('#mode-select').value),false);
+   }
+   renderStudy();
+  }
  };
 }
 function unitName(id){return id==='all'?'Curso inteiro':(units.find(u=>u.id===id)?.title||id)}

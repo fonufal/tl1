@@ -430,3 +430,8 @@ A raiz https://fonufal.github.io/tl1/ é a entrada permanente do portal. A prév
 ### Padrão tipográfico definitivo — aprovado em 02/12/2026
 
 A versão 6 da entrada foi aprovada expressamente pelo docente como referência para todos os títulos principais do Portal TL1, inclusive nos módulos a integrar e na área administrativa. Usar caixa alta, sans-serif pesada, recorte horizontal geométrico da palavra e deslocamento lateral da metade inferior. Preservar o intervalo vertical perceptível e uma única linha azul fina no recorte, sem duplicação visual de palavras. Valores canônicos do componente CSS `.cut`: desktop `--gap: .10em`, `--shift: .19em`; mobile `--gap: .09em`, `--shift: .16em`. Manter a proporção em relação ao tamanho da letra e a legibilidade; títulos de mais de uma linha seguem a composição aprovada (recorte na linha final). Não aplicar o efeito a subtítulos correntes ou itens de navegação. Não alterar a identidade sem autorização expressa. Reutilizar o componente compartilhado e validar visualmente em desktop e mobile.
+
+
+### Apresentações — configuração por atividade
+
+O módulo deve usar o padrão visual canônico e permitir atividades independentes por oferta, publicadas apenas pelo docente. A reserva exclusiva é por atividade (individual ou em grupo). Modalidades: sessão presencial, com projeção e avaliação por pares opcional; entrega de PDF e/ou link, com planilha privada de correção e acesso restrito à monitoria. Sem atividades publicadas, exibir somente a nota de ausência de atividades previstas. Preservar a plataforma legada até homologação. Especificação e limites da prévia em `portal/ENCAMINHAMENTO_DOT.md`.

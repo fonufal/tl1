@@ -1,0 +1,528 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function googleUser() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function adminPath() {
+      return /databases/$(database)/documents/admins/$(request.auth.uid);
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(adminPath())
+        && get(adminPath()).data.active == true;
+    }
+
+    function classPath(classId) {
+      return /databases/$(database)/documents/classes/$(classId);
+    }
+
+    function registrationPath(classId, uid) {
+      return /databases/$(database)/documents/classes/$(classId)/registrations/$(uid);
+    }
+
+    function rosterPath(classId, uid) {
+      return /databases/$(database)/documents/classes/$(classId)/roster/$(uid);
+    }
+
+    function claimPath(classId, topicId) {
+      return /databases/$(database)/documents/classes/$(classId)/claims/$(topicId);
+    }
+
+    function eligiblePath(classId, eligibilityId) {
+      return /databases/$(database)/documents/classes/$(classId)/eligible/$(eligibilityId);
+    }
+
+    function sessionPath(classId, sessionId) {
+      return /databases/$(database)/documents/classes/$(classId)/sessions/$(sessionId);
+    }
+
+    function classData(classId) {
+      return get(classPath(classId)).data;
+    }
+
+    function registered(classId) {
+      return signedIn() && exists(registrationPath(classId, request.auth.uid));
+    }
+
+    function validTopicId(topicId) {
+      return topicId.matches('^T(0[1-9]|[1-4][0-9]|5[01])$');
+    }
+
+
+    // Identidade comum entre Apresentações e Quiz (sem exigir reserva de tópico).
+    function quizIdentityPath(classId, uid) {
+      return /databases/$(database)/documents/classes/$(classId)/quizIdentities/$(uid);
+    }
+
+    function quizClaimPath(classId, eligibilityId) {
+      return /databases/$(database)/documents/classes/$(classId)/quizClaims/$(eligibilityId);
+    }
+
+    function quizSessionPath(classId, pin) {
+      return /databases/$(database)/documents/classes/$(classId)/quizSessions/$(pin);
+    }
+
+    function quizParticipantPath(classId, pin, uid) {
+      return /databases/$(database)/documents/classes/$(classId)/quizSessions/$(pin)/participants/$(uid);
+    }
+
+    function quizMember(classId) {
+      return googleUser()
+        && (registered(classId) || exists(quizIdentityPath(classId, request.auth.uid)));
+    }
+
+    function quizName(classId) {
+      return registered(classId)
+        ? get(registrationPath(classId, request.auth.uid)).data.name
+        : get(quizIdentityPath(classId, request.auth.uid)).data.name;
+    }
+
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    match /classes/{classId} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+
+      match /eligible/{eligibilityId} {
+        allow get: if googleUser();
+        allow list: if isAdmin();
+        allow create, delete: if isAdmin();
+
+        allow update: if isAdmin()
+          || (
+            googleUser()
+            && (!('boundUid' in resource.data) || resource.data.boundUid == '')
+            && request.resource.data.keys().hasOnly([
+              'name', 'matricula', 'email', 'emailNormalized', 'course', 'status',
+              'importedAt', 'boundUid', 'boundAuthEmail', 'topicId', 'boundAt'
+            ])
+            && request.resource.data.name == resource.data.name
+            && request.resource.data.matricula == resource.data.matricula
+            && request.resource.data.email == resource.data.email
+            && request.resource.data.emailNormalized == resource.data.emailNormalized
+            && request.resource.data.course == resource.data.course
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.importedAt == resource.data.importedAt
+            && request.resource.data.status == 'active'
+            && (!exists(quizClaimPath(classId, eligibilityId))
+              || get(quizClaimPath(classId, eligibilityId)).data.uid == request.auth.uid)
+            && request.resource.data.boundUid == request.auth.uid
+            && request.resource.data.boundAuthEmail == request.auth.token.email
+            && validTopicId(request.resource.data.topicId)
+            && request.resource.data.boundAt == request.time
+            && getAfter(registrationPath(classId, request.auth.uid)).data.eligibilityId == eligibilityId
+            && getAfter(registrationPath(classId, request.auth.uid)).data.matricula == resource.data.matricula
+            && getAfter(registrationPath(classId, request.auth.uid)).data.email == resource.data.email
+            && getAfter(registrationPath(classId, request.auth.uid)).data.topicId == request.resource.data.topicId
+          );
+      }
+
+      match /claims/{topicId} {
+        allow get, list: if signedIn();
+
+        allow create: if googleUser()
+          && classData(classId).selectionOpen == true
+          && validTopicId(topicId)
+          && !(topicId in classData(classId).disabledTopics)
+          && request.resource.data.keys().hasOnly(['claimedAt'])
+          && request.resource.data.claimedAt == request.time
+          && getAfter(registrationPath(classId, request.auth.uid)).data.topicId == topicId
+          && getAfter(
+            eligiblePath(
+              classId,
+              getAfter(registrationPath(classId, request.auth.uid)).data.eligibilityId
+            )
+          ).data.boundUid == request.auth.uid;
+
+        allow update, delete: if isAdmin();
+      }
+
+      match /registrations/{uid} {
+        allow get: if isAdmin() || (signedIn() && request.auth.uid == uid);
+        allow list: if isAdmin();
+
+        allow create: if googleUser()
+          && request.auth.uid == uid
+          && classData(classId).selectionOpen == true
+          && request.resource.data.keys().hasOnly([
+            'uid', 'name', 'matricula', 'email', 'authEmail',
+            'topicId', 'eligibilityId', 'createdAt'
+          ])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.authEmail == request.auth.token.email
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 2
+          && request.resource.data.name.size() <= 120
+          && request.resource.data.matricula is string
+          && request.resource.data.matricula.size() >= 5
+          && request.resource.data.matricula.size() <= 40
+          && request.resource.data.email is string
+          && request.resource.data.email.size() >= 5
+          && request.resource.data.eligibilityId is string
+          && request.resource.data.eligibilityId.matches('^[0-9a-f]{64}$')
+          && validTopicId(request.resource.data.topicId)
+          && !(request.resource.data.topicId in classData(classId).disabledTopics)
+          && request.resource.data.createdAt == request.time
+          && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.status == 'active'
+          && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.name == request.resource.data.name
+          && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.matricula == request.resource.data.matricula
+          && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.email == request.resource.data.email
+          && getAfter(eligiblePath(classId, request.resource.data.eligibilityId)).data.boundUid == request.auth.uid
+          && getAfter(eligiblePath(classId, request.resource.data.eligibilityId)).data.boundAuthEmail == request.auth.token.email
+          && getAfter(eligiblePath(classId, request.resource.data.eligibilityId)).data.topicId == request.resource.data.topicId
+          && getAfter(claimPath(classId, request.resource.data.topicId)).data.claimedAt == request.time
+          && getAfter(rosterPath(classId, uid)).data.topicId == request.resource.data.topicId
+          && getAfter(rosterPath(classId, uid)).data.name == request.resource.data.name;
+
+        allow update, delete: if isAdmin();
+      }
+
+      match /roster/{uid} {
+        allow get, list: if isAdmin() || registered(classId);
+
+        allow create: if googleUser()
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['name', 'topicId'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 2
+          && request.resource.data.name.size() <= 120
+          && validTopicId(request.resource.data.topicId)
+          && getAfter(registrationPath(classId, uid)).data.topicId == request.resource.data.topicId
+          && getAfter(registrationPath(classId, uid)).data.name == request.resource.data.name;
+
+        allow update, delete: if isAdmin();
+      }
+
+      match /sessions/{sessionId} {
+        allow get: if isAdmin() || registered(classId);
+        allow list: if isAdmin();
+        allow create, update, delete: if isAdmin();
+
+        match /evaluations/{evaluationId} {
+          allow get: if isAdmin()
+            || (
+              registered(classId)
+              && evaluationId
+                == get(sessionPath(classId, sessionId)).data.currentPresenter.uid
+                  + '__' + request.auth.uid
+            );
+          allow list: if isAdmin();
+
+          allow create: if registered(classId)
+            && classData(classId).evaluationOpen == true
+            && get(sessionPath(classId, sessionId)).data.status == 'rating'
+            && get(sessionPath(classId, sessionId)).data.currentPresenter.uid == request.resource.data.presenterUid
+            && request.resource.data.presenterUid != request.auth.uid
+            && request.resource.data.evaluatorUid == request.auth.uid
+            && evaluationId == request.resource.data.presenterUid + '__' + request.auth.uid
+            && request.resource.data.roundId == get(sessionPath(classId, sessionId)).data.roundId
+            && request.resource.data.score is number
+            && request.resource.data.score >= 0
+            && request.resource.data.score <= 10
+            && request.resource.data.submittedAt == request.time
+            && request.resource.data.keys().hasOnly([
+              'presenterUid', 'evaluatorUid', 'score', 'roundId', 'submittedAt'
+            ]);
+
+          allow update, delete: if isAdmin();
+        }
+      }
+
+      // A identificação para o Quiz é independente da reserva de tópicos.
+      match /quizIdentities/{uid} {
+        allow get: if isAdmin() || (googleUser() && request.auth.uid == uid);
+        allow list, update, delete: if isAdmin();
+        allow create: if googleUser()
+          && request.auth.uid == uid
+          && !registered(classId)
+          && request.resource.data.keys().hasOnly(['eligibilityId', 'name', 'createdAt'])
+          && request.resource.data.eligibilityId is string
+          && request.resource.data.eligibilityId.matches('^[0-9a-f]{64}$')
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 2
+          && request.resource.data.name.size() <= 120
+          && request.resource.data.createdAt == request.time
+          && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.status == 'active'
+          && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.name == request.resource.data.name
+          && (
+            !('boundUid' in get(eligiblePath(classId, request.resource.data.eligibilityId)).data)
+            || get(eligiblePath(classId, request.resource.data.eligibilityId)).data.boundUid == ''
+            || get(eligiblePath(classId, request.resource.data.eligibilityId)).data.boundUid == request.auth.uid
+          )
+          && getAfter(quizClaimPath(classId, request.resource.data.eligibilityId)).data.uid == request.auth.uid;
+      }
+
+      // A transação claim + identity impede vincular uma mesma matrícula a dois UIDs.
+      match /quizClaims/{eligibilityId} {
+        allow get, list, update, delete: if isAdmin();
+        allow create: if googleUser()
+          && eligibilityId.matches('^[0-9a-f]{64}$')
+          && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && get(eligiblePath(classId, eligibilityId)).data.status == 'active'
+          && (
+            !('boundUid' in get(eligiblePath(classId, eligibilityId)).data)
+            || get(eligiblePath(classId, eligibilityId)).data.boundUid == ''
+            || get(eligiblePath(classId, eligibilityId)).data.boundUid == request.auth.uid
+          )
+          && getAfter(quizIdentityPath(classId, request.auth.uid)).data.eligibilityId == eligibilityId;
+      }
+
+      match /quizSessions/{pin} {
+        allow get: if isAdmin() || quizMember(classId);
+        allow list: if isAdmin();
+        allow create, update, delete: if isAdmin();
+
+        match /participants/{uid} {
+          allow get: if isAdmin() || (googleUser() && uid == request.auth.uid);
+          allow list, update, delete: if isAdmin();
+          allow create: if quizMember(classId)
+            && uid == request.auth.uid
+            && get(quizSessionPath(classId, pin)).data.phase != 'ended'
+            && request.resource.data.keys().hasOnly(['uid', 'name', 'joinedAt'])
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.name == quizName(classId)
+            && request.resource.data.joinedAt == request.time;
+        }
+
+        match /answers/{answerId} {
+          allow get: if isAdmin() || (
+            googleUser()
+            && answerId == get(quizSessionPath(classId, pin)).data.roundId
+              + '__' + request.auth.uid
+          );
+          allow list, update, delete: if isAdmin();
+          allow create: if quizMember(classId)
+            && exists(quizParticipantPath(classId, pin, request.auth.uid))
+            && get(quizSessionPath(classId, pin)).data.phase == 'question'
+            && request.resource.data.keys().hasOnly(['uid', 'roundId', 'choice', 'submittedAt'])
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.roundId == get(quizSessionPath(classId, pin)).data.roundId
+            && answerId == request.resource.data.roundId + '__' + request.auth.uid
+            && request.resource.data.choice is int
+            && request.resource.data.choice >= 0
+            && request.resource.data.choice <= 3
+            && request.resource.data.submittedAt == request.time
+            && (
+              get(quizSessionPath(classId, pin)).data.duration == 0
+              || request.time < get(quizSessionPath(classId, pin)).data.deadline
+            );
+        }
+
+        match /rounds/{roundId} {
+          allow read, write: if isAdmin();
+        }
+      }
+
+      // Chamada por QR: autorização institucional, token secreto e horário do servidor.
+      function attendanceWindowPath(classId, windowId) {
+        return /databases/$(database)/documents/classes/$(classId)/attendanceWindows/$(windowId);
+      }
+      function attendanceEligibilityId(classId) {
+        return registered(classId)
+          ? get(registrationPath(classId, request.auth.uid)).data.eligibilityId
+          : get(quizIdentityPath(classId, request.auth.uid)).data.eligibilityId;
+      }
+      function attendanceMember(classId) {
+        return googleUser()
+          && request.auth.token.email is string
+          && request.auth.token.email.lower().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$')
+          && (registered(classId) || exists(quizIdentityPath(classId, request.auth.uid)))
+          && get(eligiblePath(classId, attendanceEligibilityId(classId))).data.status == 'active'
+          && get(eligiblePath(classId, attendanceEligibilityId(classId))).data.emailNormalized
+            == request.auth.token.email.lower();
+      }
+      match /attendanceWindows/{windowId} {
+        allow get, list, create, update: if isAdmin();
+        allow delete: if false;
+        match /marks/{uid} {
+          allow get: if isAdmin() || (googleUser() && request.auth.uid == uid);
+          allow list: if isAdmin();
+          allow create: if attendanceMember(classId)
+            && uid == request.auth.uid
+            && windowId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}_(start|end)$')
+            && exists(attendanceWindowPath(classId, windowId))
+            && get(attendanceWindowPath(classId, windowId)).data.status == 'open'
+            && request.time >= get(attendanceWindowPath(classId, windowId)).data.openedAt
+            && request.time < get(attendanceWindowPath(classId, windowId)).data.expiresAt
+            && request.resource.data.keys().hasOnly(['uid', 'eligibilityId', 'token', 'markedAt'])
+            && request.resource.data.uid == uid
+            && request.resource.data.eligibilityId == attendanceEligibilityId(classId)
+            && request.resource.data.token is string
+            && request.resource.data.token.size() == 48
+            && request.resource.data.token == get(attendanceWindowPath(classId, windowId)).data.token
+            && request.resource.data.markedAt == request.time;
+          allow update, delete: if false;
+        }
+        match /corrections/{eligibilityId} {
+          allow get, list, create, update: if isAdmin();
+          allow delete: if false;
+        }
+        match /correctionLogs/{logId} {
+          allow get, list, create: if isAdmin();
+          allow update, delete: if false;
+        }
+      }
+
+    }
+    // CANDIDATO: namespace isolado. Não publicar sem emulador e revisão.
+    // Os matches legados acima permanecem inalterados.
+    function portalAdmin() { return googleUser() && isAdmin(); }
+    function portalEmail() {
+      return request.auth.token.email.lower();
+    }
+    function portalEnrollment(classId) {
+      return /databases/$(database)/documents/portalV2Classes/$(classId)/eligibleEmails/$(portalEmail());
+    }
+    function portalMembership(classId, uid) {
+      return /databases/$(database)/documents/portalV2Classes/$(classId)/members/$(uid);
+    }
+    function portalMember(classId) {
+      return googleUser()
+        && request.auth.token.email is string
+        && portalEmail().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$')
+        && exists(portalMembership(classId, request.auth.uid))
+        && get(portalMembership(classId, request.auth.uid)).data.email == portalEmail()
+        && exists(portalEnrollment(classId))
+        && get(portalEnrollment(classId)).data.active == true
+        && get(portalEnrollment(classId)).data.uid == request.auth.uid;
+    }
+    function portalLive(classId) {
+      return get(/databases/$(database)/documents/portalV2Classes/$(classId)/quizLive/current).data;
+    }
+    function portalParticipant(classId, runId, uid) {
+      return /databases/$(database)/documents/portalV2Classes/$(classId)/quizRuns/$(runId)/participants/$(uid);
+    }
+    match /portalV2Config/{id} {
+      allow get: if googleUser() && id == 'current';
+      allow list, write: if portalAdmin();
+    }
+    match /portalV2Activities/{activityId} {
+      allow read, write: if portalAdmin();
+    }
+    match /portalV2Classes/{classId} {
+      allow get: if portalAdmin() || portalMember(classId);
+      allow list, write: if portalAdmin();
+      match /eligibleEmails/{email} {
+        allow get: if portalAdmin() || (googleUser() && email == portalEmail());
+        allow list, create, delete: if portalAdmin();
+        allow update: if portalAdmin() || (
+          googleUser() && email == portalEmail() && resource.data.active == true
+          && (!('uid' in resource.data) || resource.data.uid == '')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid','boundAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.boundAt == request.time
+          && getAfter(portalMembership(classId, request.auth.uid)).data.email == email
+        );
+      }
+      match /members/{uid} {
+        allow get: if portalAdmin() || (googleUser() && uid == request.auth.uid);
+        allow list, update, delete: if portalAdmin();
+        allow create: if portalAdmin() || (
+          googleUser() && uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['email','name','boundAt'])
+          && request.resource.data.email == portalEmail()
+          && portalEmail().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$')
+          && get(portalEnrollment(classId)).data.active == true
+          && get(portalEnrollment(classId)).data.name == request.resource.data.name
+          && getAfter(portalEnrollment(classId)).data.uid == uid
+          && request.resource.data.boundAt == request.time
+        );
+      }
+      match /quizLive/{id} {
+        allow get: if id == 'current' && (portalAdmin() || portalMember(classId));
+        allow list, write: if portalAdmin();
+      }
+      match /quizRuns/{runId} {
+        allow read, write: if portalAdmin();
+        match /participants/{uid} {
+          allow get: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid);
+          allow list, update, delete: if portalAdmin();
+          allow create: if portalMember(classId) && uid == request.auth.uid
+            && portalLive(classId).runId == runId
+            && portalLive(classId).phase == 'lobby'
+            && request.resource.data.keys().hasOnly(['joinedAt'])
+            && request.resource.data.joinedAt == request.time;
+        }
+        match /rounds/{stepId} {
+          allow read, write: if portalAdmin();
+          match /answers/{uid} {
+            allow get: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid);
+            allow list: if portalAdmin();
+            allow create: if portalMember(classId) && uid == request.auth.uid
+              && exists(portalParticipant(classId, runId, uid))
+              && portalLive(classId).runId == runId
+              && portalLive(classId).stepId == stepId
+              && portalLive(classId).phase == 'question'
+              && request.time >= portalLive(classId).openedAt
+              && request.time < portalLive(classId).openedAt + duration.value(portalLive(classId).seconds, 's')
+              && request.resource.data.keys().hasOnly(['choice','confidence','submittedAt'])
+              && request.resource.data.choice is int
+              && request.resource.data.choice >= 0
+              && request.resource.data.choice < portalLive(classId).options.size()
+              && request.resource.data.confidence in ['', 'low','mid','high']
+              && request.resource.data.submittedAt == request.time;
+            allow update, delete: if false;
+          }
+        }
+      }
+      // Resumos privados; detalhes em documento separado para liberação explícita.
+      match /histories/{uid}/{module}/{recordId} {
+        allow get, list: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid);
+        allow write: if portalAdmin() && module in ['quiz','presentations','attendance'];
+        match /released/{id} {
+          allow get: if portalAdmin() || (
+            portalMember(classId) && uid == request.auth.uid
+            && get(/databases/$(database)/documents/portalV2Classes/$(classId)/histories/$(uid)/$(module)/$(recordId)).data.detailsReleased == true
+          );
+          allow list, write: if portalAdmin();
+        }
+      }
+      // Frequência: configuração/solicitações, sem aceitar auto-presença não validada.
+      match /locations/{locationId} {
+        allow read, write: if portalAdmin();
+      }
+      match /attendanceSchedule/{windowId} {
+        allow get: if portalAdmin() || portalMember(classId);
+        allow list, write: if portalAdmin();
+        match /reviewRequests/{uid} {
+          allow get: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid);
+          allow list, update, delete: if portalAdmin();
+          allow create: if portalMember(classId) && uid == request.auth.uid
+            && request.resource.data.keys().hasOnly(['reason','createdAt'])
+            && request.resource.data.reason is string
+            && request.resource.data.reason.size() > 0
+            && request.resource.data.reason.size() <= 500
+            && request.resource.data.createdAt == request.time;
+        }
+      }
+    }
+    match /portalV2Study/{uid}/sessions/{sessionId} {
+      allow get, list: if googleUser() && request.auth.uid == uid;
+      allow create: if googleUser() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['unit','concept','rating','createdAt'])
+        && request.resource.data.unit is string && request.resource.data.unit.size() <= 200
+        && request.resource.data.concept is string && request.resource.data.concept.size() <= 200
+        && request.resource.data.rating in ['review','partial','secure']
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if googleUser() && request.auth.uid == uid;
+    }
+
+  }
+}

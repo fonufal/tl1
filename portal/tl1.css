@@ -57,3 +57,8 @@ body:has(#landing:not([hidden]))>main{display:grid;grid-template-rows:minmax(0,1
 @media(min-width:851px){body:has(#preview:not([hidden]))>.top,body:has(#preview:not([hidden]))>main,body:has(#preview:not([hidden]))>.foot{margin-block:0;margin-inline:auto}body:has(#preview:not([hidden]))>main{align-self:stretch}}
 @media(max-width:850px){.student-grid{grid-template-columns:1fr;gap:24px}.student-home{padding:24px 0 20px}#home-title{font-size:clamp(48px,12vw,82px);margin:0 0 20px}.home-notice{max-width:none}.home-notice h2{margin:12px 0 8px}.student-index>a{padding:12px 0}.student-index strong{font-size:18px}.student-index small{font-size:12px;margin-top:3px}.preview-actions{gap:6px 12px}.student-context{margin-bottom:6px}}
 @media(max-width:480px){.previewbar{align-items:flex-start;gap:8px}.preview-actions{justify-content:flex-end}.preview-actions a{padding:0}.student-home{padding-top:16px}.student-grid{gap:20px}.home-notice p{font-size:15px;margin-bottom:12px}.student-index>a{padding:9px 0}.student-index strong{font-size:17px}.student-index>a>span{font-size:18px}}
+
+/* Saudação da área do estudante — aprovada em 02/12/2026. */
+#home-title{margin-bottom:clamp(14px,2.5vh,28px)}
+.student-greeting{font-family:Arial,Helvetica,sans-serif;font-size:24px;font-weight:400;font-style:normal;letter-spacing:-.025em;line-height:1.3;margin:0 0 20px;overflow-wrap:anywhere}
+@media(max-width:850px){#home-title{margin-bottom:14px}.student-greeting{font-size:20px;margin-bottom:16px}}

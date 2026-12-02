@@ -14,3 +14,7 @@
 Roteiro: [IMPLEMENTACAO_FINAL.md](IMPLEMENTACAO_FINAL.md).
 
 QR Codes permanentes gerados em PNG, ambos decodificados com OpenCV e conferidos com os URLs aprovados. Arquivos `frequencia/qr-inicio.png` e `frequencia/qr-fim.png`. Os endpoints continuam inativos até homologação.
+
+## 02/12/2026 — início da execução integrada
+
+Base técnica inspecionada em `b13d39ed2779a739a5fea870b8c906540d0b208d`. `node --test portal/live/tests/core.test.mjs`: 5/5 testes unitários passaram em computador de nuvem. O emulador, testes em navegador, comparação de regras e aceite em dispositivos distintos permanecem pendentes. Alterações candidatas seguem em branches separadas; não houve corte, troca de regras, importação de dados, alteração de permissões nem abertura dos QR. As rotas vigentes continuam inalteradas. Não há homologação nesta etapa.

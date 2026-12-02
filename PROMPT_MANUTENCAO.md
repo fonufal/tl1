@@ -308,13 +308,13 @@ Não recrie a plataforma como parte do portal se um link e uma integração leve
 O Portal TL1 inclui um módulo independente **Em questão**, com protótipo público sem cadastro e nova implementação de autenticação compartilhada em homologação (`quiz/auth-preview.html`). O quiz com login utiliza o mesmo projeto Firebase e a mesma sessão Google do módulo Apresentações, mas suas coleções e regras de acesso são independentes. Requisitos permanentes:
 
 - banco permanente de questões conceitualmente validadas, associado aos conteúdos e às leituras da disciplina;
-- sessões identificadas por turma e semestre, iniciadas pelo docente, com ingresso por código ou QR Code;
+- sessões identificadas por turma e semestre, iniciadas pelo docente, com ingresso pela página do portal autenticado, sem código obrigatório;
 - projeção das questões, resposta no celular, temporização configurável e apresentação de resultados agregados;
-- modalidades ao vivo e de prática individual, quando úteis;
-- pontuação e classificação opcionais; resultados formativos não são notas oficiais;
+- atividade exclusivamente em sala de aula, com landing page inativa e ativação pelo professor;
+- sem ranking, pontuação por velocidade ou nota automática; resultados formativos não são notas oficiais;
 - navegação acessível, possibilidade de participação alternativa e tratamento mínimo de dados pessoais.
 
-Não confundir arquivos publicados no GitHub Pages com uma implantação validada do backend: o acesso integrado depende de implantação do arquivo **combinado** `apresentacoes/firestore.rules` e testes reais de permissão, conexão e acessibilidade. Preserve a versão anterior do quiz até a homologação. Estudantes já identificados em Apresentações entram sem novo cadastro; estudantes elegíveis sem reserva de tópico fazem uma confirmação única, independente da atividade de apresentações. Não exigir login na prática individual. Registros identificados pertencem a cada semestre/turma, não ao banco permanente de questões.
+Não confundir arquivos publicados no GitHub Pages com uma implantação validada do backend: o acesso integrado depende de implantação do arquivo **combinado** `apresentacoes/firestore.rules` e testes reais de permissão, conexão e acessibilidade. Preserve a versão anterior do quiz até a homologação. Estudantes já identificados em Apresentações entram sem novo cadastro; estudantes elegíveis sem reserva de tópico fazem uma confirmação única, independente da atividade de apresentações. A prática individual não faz parte do novo módulo. Registros identificados pertencem a cada semestre/turma, não ao banco permanente de questões.
 
 ### 14.2. Registro de presença por QR Code
 
@@ -477,3 +477,13 @@ O docente solicita preservar exatamente a ferramenta existente e adaptar apenas 
 ### Saudação personalizada na página inicial — aprovada em 02/12/2026
 
 Exibir apenas na página inicial da área autenticada, imediatamente abaixo do título INÍCIO e antes da linha divisória do aviso mais recente, a saudação “Olá, [Primeiro nome]!”. Recuperar o primeiro nome do cadastro institucional vinculado à identidade autenticada, não de parâmetro de URL; inserir como texto seguro (textContent), sem interpolar HTML. Na ausência de nome confirmado, usar “Olá!”. Fonte sans-serif do portal (Arial/Helvetica), peso regular 400, estilo normal (sem itálico), 24 px no desktop e 20 px no mobile, espaçamento discreto. Não acrescentar avatar, emoji, slogans ou outras mensagens. A prévia usa “Olá, Mariana!” como exemplo fictício; substituir pelo nome institucional somente na integração autenticada. Preservar a composição e o título canônico.
+
+
+### Teoria em Voz Alta — aprovação visual em 02/12/2026
+
+O docente aprovou a prévia visual `voz-alta-preview.html`. Adotar o redesign aprovado no endereço canônico após testes de regressão completos, preservando scripts, dados, IDs, localStorage e o fluxo original; não alterar conteúdos nem funcionamento. A aprovação do design não equivale à homologação técnica.
+
+
+### EM QUESTÃO — atividade exclusivamente presencial (proposta visual de 02/12/2026)
+
+Substitui a previsão anterior de prática individual neste módulo: a página autenticada do estudante é uma landing page explicativa quando não há sessão ativa para a turma; ao ativar pelo painel docente móvel, a interface se atualiza automaticamente, oferecendo ingresso sem PIN obrigatório nem novo cadastro. Sessões por turma/oferta, sem ranking, bônus de velocidade ou nota automática. Controle móvel separado da projeção full screen, que apenas acompanha o estado compartilhado e nunca expõe identidades ou respostas individuais. Professor configura nome, turma, formato (sequência ou questões de banco), seleção de itens, tempo e confiança opcional, ativa sala, inicia etapa, estende prazo, encerra respostas, revela resultados agregados, avança e encerra. A sequência de dependência de estrutura preserva hipótese, evidência, reconsideração e aplicação; não revelar correção na hipótese inicial. Resposta individual, sem debate obrigatório; envio único por etapa, prazo validado pelo servidor, confirmação após gravação. Mostrar distribuição agregada somente após fechamento, justificativa quando didaticamente apropriado, contagens e não respostas; hipótese inicial não recebe nota. Final: resumo agregado, CSV privado por oferta; estudante retorna à landing após encerramento. Banco permanente reaproveita questões existentes, com edição e revisão docente e suporte a sequências configuráveis; banco oficial não depende de navegador. Reutilizar Firebase e regras combinadas, sem Blaze nem PeerJS como dependência principal; testar controle em celular e projeção em computador distinto, sincronização, reconexão, deadlines server-side, isolamento de turma, privacidade, ausência de respostas corretas antes da revelação no documento público da sessão, idempotência e acessibilidade. Prévia `portal/em-questao/` utiliza estado fictício local compartilhado entre abas do mesmo navegador, não entre aparelhos. Banco demonstrativo local, não oficial. Não migrar ou apagar a ferramenta legada antes de homologação.

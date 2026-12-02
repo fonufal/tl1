@@ -277,3 +277,8 @@ Comece consultando a versão atual de `fonufal/tl1` e o site https://fonufal.git
 ### Redesign de Teoria em Voz Alta — 02/12/2026
 
 O docente solicita preservar exatamente a ferramenta existente e adaptar apenas a identidade visual ao Portal TL1. Prévia independente `voz-alta-preview.html`, derivada da versão corrente de `voz-alta.html`, com o CSS original e uma camada visual `portal/voz-alta.css` reutilizando o componente `.cut` canônico de `portal/tl1.css`. Manter todos os textos didáticos, navegação, etapas, controles, IDs, scripts, tempos, sorteio, dados, gravação, transcrição, autoavaliação e armazenamento local. Preservar a denominação canônica Teoria em Voz Alta, salvo decisão explícita de renomear. Na prévia, a marca principal substitui visualmente o slogan da entrada (texto original preservado como introdução). Não substituir a versão oficial antes de aprovação visual e testes de regressão. A prévia compartilha o armazenamento local da ferramenta, por usar a mesma origem e o mesmo script.
+
+
+### Teoria em Voz Alta — aprovação visual em 02/12/2026
+
+O docente aprovou a prévia visual `voz-alta-preview.html`. Adotar o redesign aprovado no endereço canônico após testes de regressão completos, preservando scripts, dados, IDs, localStorage e o fluxo original; não alterar conteúdos nem funcionamento. A aprovação do design não equivale à homologação técnica.

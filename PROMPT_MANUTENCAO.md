@@ -425,3 +425,8 @@ Escolha a solução mais simples que resolva bem o problema, preserve rigor acad
 ## Fase visual de 02/12/2026
 
 A raiz https://fonufal.github.io/tl1/ é a entrada permanente do portal. A prévia de design é pública e fictícia; não é área autenticada. Ver `portal/ENCAMINHAMENTO_DOT.md`. A identidade aprovada usa recorte horizontal e deslocamento lateral das letras, preto/cinza/branco natural e linha azul fina. Preservar essa identidade, sem slogans, ornamentos ou cards coloridos.
+
+
+### Padrão tipográfico definitivo — aprovado em 02/12/2026
+
+A versão 6 da entrada foi aprovada expressamente pelo docente como referência para todos os títulos principais do Portal TL1, inclusive nos módulos a integrar e na área administrativa. Usar caixa alta, sans-serif pesada, recorte horizontal geométrico da palavra e deslocamento lateral da metade inferior. Preservar o intervalo vertical perceptível e uma única linha azul fina no recorte, sem duplicação visual de palavras. Valores canônicos do componente CSS `.cut`: desktop `--gap: .10em`, `--shift: .19em`; mobile `--gap: .09em`, `--shift: .16em`. Manter a proporção em relação ao tamanho da letra e a legibilidade; títulos de mais de uma linha seguem a composição aprovada (recorte na linha final). Não aplicar o efeito a subtítulos correntes ou itens de navegação. Não alterar a identidade sem autorização expressa. Reutilizar o componente compartilhado e validar visualmente em desktop e mobile.

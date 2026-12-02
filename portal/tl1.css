@@ -31,6 +31,6 @@ body:has(#landing:not([hidden]))>main{display:grid;grid-template-rows:minmax(0,1
 .foot{align-items:center;gap:16px 28px;flex-wrap:wrap;letter-spacing:0}.teacher{display:flex;flex-direction:column;gap:2px}.teacher small{font-size:10px;letter-spacing:.09em;color:var(--muted)}.teacher a{font-weight:700;font-size:14px;line-height:1.4}.related-sites{display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;font-size:12px}.related-sites a{padding-block:6px}.foot a:hover{color:var(--blue)}
 @media(max-width:850px){.foot{align-items:flex-start;flex-direction:column;gap:10px}.related-sites{gap:3px 16px}.related-sites a{padding:8px 0}.teacher a{font-size:14px}}
 
-/* Intervalo vertical da marca de entrada, conforme mockup aprovado. */
-#landing .hero .cut{--gap:.10em}
-@media(max-width:850px){#landing .hero .cut{--gap:.09em}}
+/* Recorte tipográfico canônico, aprovado pelo docente em 02/12/2026. */
+.cut,#landing .hero .cut{--gap:.10em;--shift:.19em}
+@media(max-width:850px){.cut,#landing .hero .cut{--gap:.09em;--shift:.16em}}

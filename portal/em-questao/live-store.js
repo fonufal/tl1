@@ -166,7 +166,7 @@ export async function release(cid,id,classes,explicit=false){
  const selected=(await getDocFromServer(doc(bank,r.activityId))).data();
  const required=selected?.scope==='TODAS'?classes:classes.filter(c=>c.id===selected?.scope);
  const completed=await Promise.all(required.map(async c=>(await getDocsFromServer(query(coll(c.id,'quizRuns'),where('activityId','==',r.activityId)))).docs.some(x=>x.data().status==='ended')));
- if((!required.length||!completed.every(Boolean))&&explicit!==true)throw Error('Nem todas as turmas concluíram esta versão. Exige decisão docente explícita.');
+ if((required.length<(selected?.scope==='TODAS'?2:1)||!completed.every(Boolean))&&explicit!==true)throw Error('Nem todas as turmas concluíram esta versão. Exige decisão docente explícita.');
  const people=await getPeople(cid,id), lookup=new Map(people.map(uid=>[uid,new Map()]));
  for(const {item} of rows)for(const a of await getRound(cid,id,item.id))lookup.get(a.uid)?.set(item.id,a);
  // Details are separate self-only documents; no others' answers, even after release.

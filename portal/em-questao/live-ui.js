@@ -14,6 +14,7 @@ const on=(id,fn)=>document.getElementById(id)?.addEventListener('click',fn);
 const escOptions=(list,value)=>list.map(([k,v])=>'<option value="'+e(k)+'"'+(k===value?' selected':'')+'>'+e(v)+'</option>').join('');
 const actions=(...x)=>'<div class="eq-actions">'+x.join('')+'</div>';
 const selectedClass=()=>ctx?.classes.find(x=>x.id===cid);
+const isActiveClass=x=>x?.active!==false&&(!x?.status||x.status==='active');
 const canProject=()=>ctx?.admin||selectedClass()?.canProject===true||selectedClass()?.role==='projector';
 const canAnswer=()=>ctx&&!ctx.admin&&selectedClass()?.role!=='projector'&&selectedClass()?.role!=='monitor'&&selectedClass()?.role!=='historical';
 const ts=x=>x?.toMillis?.()??0;
@@ -113,7 +114,7 @@ function admin(){
   if(v.phase==='result')controls=actions((v.index+1<v.total)?button('next','Próxima etapa ↗',true):button('finish','Concluir sessão ↗',true));
   if(v.phase==='finalizing')controls=actions(button('finish','Retomar conclusão ↗',true));
  }
- const ready=synced&&(!v||['idle','ended'].includes(v.phase));
+ const ready=synced&&isActiveClass(selectedClass())&&(!v||['idle','ended'].includes(v.phase));
  show(head('ÁREA DOCENTE','CONTROLE')+'<div class="eq-grid"><div>'+classChooser()+'<h2>'+e(v?.title||'Sessão da turma')+'</h2><p>'+e(synced?({lobby:'Aguardando a turma',question:'Respostas abertas',closed:'Respostas encerradas',result:'Apuração disponível',finalizing:'Concluindo sessão',ended:'Sessão concluída'}[v?.phase]||'Nenhuma sessão ativa'):'Sem confirmação do servidor')+'</p><p id="teacher-counts">'+(counts?e(counts.answered)+' respostas / '+e(counts.participants)+' participantes':'')+'</p>'+(v?.phase==='question'?phaseLine(v)+timer():'')+(v?.phase==='result'?bars(v):'')+controls+'</div><div class="eq-rule"><h2>Preparar atividade</h2>'+actions(link('bank','Banco'),link('builder','Montar'),link('import','Importar JSON'))+'<h2>Operação em sala</h2>'+actions(link('project','Projeção'),link('history','Histórico'))+(ready?actions(link('activate','Ativar nesta turma')):'')+'</div></div>');
  chooseClassBindings();drawClock();on('next',()=>work(()=>fb.next(cid,v)));on('close',()=>work(()=>fb.close(cid,v)));on('extend',()=>work(()=>fb.extend(cid,v.runId,v.stepId)));on('finish',()=>work(()=>fb.finish(cid,v)));
 }
@@ -126,7 +127,7 @@ function bankPage(activate=false){
  show(head('ÁREA DOCENTE',activate?'ATIVAR':'BANCO')+'<div class="eq-grid"><div>'+classChooser()+'<h2>'+(activate?'Turma que está em sala':'Banco privado permanente')+'</h2>'+(!view.length?'<p>Nenhuma atividade disponível.</p>':'<div class="eq-list">'+view.map((x,i)=>'<div><div><strong>'+e(x.package?.title)+'</strong><small>v'+e(x.version||1)+' · '+e(x.status==='approved'?'Aprovada':'Rascunho')+' · '+e(x.scope)+'</small></div><div>'+button('use-'+i,activate?'Ativar ↗':'Revisar')+(!activate&&x.status==='draft'?button('approve-'+i,'Aprovar'):'')+'</div></div>').join('')+'</div>')+'</div><div class="eq-rule"><p>'+(activate?'Confirme a turma antes de abrir. A atividade é aplicada presencialmente.':'Toda revisão gera uma versão independente, em rascunho. Uma sessão guarda a versão escolhida.')+'</p>'+actions(link('admin','Voltar'),...(!activate?[button('new','Montar atividade',true),link('import','Importar JSON')]:[]))+'</div></div>');
  chooseClassBindings();
  for(const [i,x] of view.entries()){
-  on('use-'+i,()=>activate?work(async()=>{if(!synced)throw Error('Aguardando confirmação da turma.');const c=cid;await fb.activate(c,x.id);if(c===cid)setRoute('admin')}):(draftFrom(x),setRoute('builder')));
+  on('use-'+i,()=>activate?work(async()=>{if(!synced||!isActiveClass(selectedClass()))throw Error('Aguardando confirmação de uma turma ativa.');const c=cid;await fb.activate(c,x.id);if(c===cid)setRoute('admin')}):(draftFrom(x),setRoute('builder')));
   on('approve-'+i,()=>work(async()=>{if(!confirm('Aprovar a versão indicada para aplicação em sala?'))return;await fb.approveDraft(x.id);await loadBank();msg('Versão aprovada. A atividade ainda não foi ativada.')}));
  }
  on('new',()=>{draftFrom(null);setRoute('builder')});
@@ -191,7 +192,7 @@ function reportPage(){
   const file=new Blob([csv([['Turma','Versão','Etapa','Alternativa','Respostas','Total respondentes','Participantes'],...rows.flatMap(({item,aggregate},i)=>item.options.map((x,j)=>[selectedClass()?.label,run.version||1,i+1,x,aggregate.counts[j],aggregate.answered,aggregate.participants]))])],{type:'text/csv;charset=utf-8'});
   const url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download='tl1-em-questao-relatorio.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  });
- const release=explicit=>work(async()=>{if(!confirm(explicit?'Liberar mesmo que a outra turma ainda não tenha concluído esta versão?':'Confirmar a liberação dos detalhes individuais desta turma?'))return;const c=selectedClass();await fb.release(cid,id,ctx.classes.filter(x=>x.term===c?.term&&x.active!==false),explicit);msg('Detalhes individuais liberados nesta turma.')});
+ const release=explicit=>work(async()=>{if(!confirm(explicit?'Liberar mesmo que a outra turma ainda não tenha concluído esta versão?':'Confirmar a liberação dos detalhes individuais desta turma?'))return;const c=selectedClass();await fb.release(cid,id,ctx.classes.filter(x=>x.term===c?.term&&isActiveClass(x)),explicit);msg('Detalhes individuais liberados nesta turma.')});
  on('release',()=>release(false));on('override',()=>release(true));
 }
 function mine(){
@@ -235,7 +236,7 @@ let authVersion=0;
 fb.watchAuth(async user=>{
  const token=++authVersion;ctx=null;cid='';bank=[];editor=null;report=null;detail=null;history=[];listing=[];subscribe();routeLoad++;
  if(!user){msg('');render();return}
- try{const current=await fb.context();if(token!==authVersion)return;ctx=current;cid=ctx.classes.find(x=>x.active!==false)?.id||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
+ try{const current=await fb.context();if(token!==authVersion)return;ctx=current;cid=ctx.classes.find(isActiveClass)?.id||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
 });
 addEventListener('hashchange',onRoute);
 addEventListener('online',()=>{if(ctx)subscribe()});

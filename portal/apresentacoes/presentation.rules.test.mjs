@@ -17,7 +17,7 @@ const anon=env.unauthenticatedContext().firestore();
 const ada=db('ada'),bia=db('bia'),caio=db('caio'),davi=db('davi'),eli=db('eli'),outsider=db('fora','fora@example.com'),prof=db('prof'),mon=db('mon'),prj=db('prj'),unassigned=db('semgrant');
 const cls=(d,c,...p)=>doc(d,'portalV2Classes',c,...p);
 const act=(d,id='oral',...p)=>cls(d,'a','presentationActivities',id,...p);
-const coll=(d,id='oral',...p)=>collection(d,'portalV2Classes','a','presentationActivities',id,...p);
+const coll=(d,id,...p)=>collection(d,'portalV2Classes','a','presentationActivities',...(id?[id,...p]:[]));
 const cfg=d=>doc(d,'portalV2Config','current');
 const live=(d,view='current')=>cls(d,'a','presentationLive',view);
 const round=(d,id='r1')=>cls(d,'a','presentationRounds',id);

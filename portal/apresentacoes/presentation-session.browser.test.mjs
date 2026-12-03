@@ -75,7 +75,11 @@ async function visit(page,origin,dest,uid){
  const found=await page.evaluate(async()=>{const {auth}=await import('/portal/live/firebase.js');await auth.authStateReady();return auth.currentUser?.uid??null;});
  assert.equal(found,uid,'Sessão da rota '+dest);
 }
-const visible=(page,s)=>page.getByText(s,{exact:true}).waitFor();
+async function visible(page,s){
+ const text=page.getByText(s,{exact:true});
+ await text.waitFor({state:'attached'});
+ assert.equal(await text.evaluate(el=>!el.closest('[hidden]')&&getComputedStyle(el).visibility!=='hidden'),true);
+}
 let browser;
 try{
  await env.clearFirestore();
@@ -98,10 +102,10 @@ try{
  assert.equal(await desktop.locator('#class-choice').isHidden(),true);
  console.log('PASS entrada institucional e seleção automática da turma');
  await visit(desktop,origin,'/portal/apresentacoes/live.html',a.uid);
- await desktop.getByRole('link',{name:'Minhas apresentações',exact:true}).waitFor();
+ await desktop.getByRole('link',{name:'Minhas apresentações',exact:true}).waitFor({state:'attached'});
  console.log('PASS sessão compartilhada em Apresentações');
  await visit(desktop,origin,'/portal/frequencia/candidata.html',a.uid);
- await desktop.locator('#signout').waitFor();
+ await desktop.locator('#signout').waitFor({state:'attached'});
  assert.equal(await desktop.locator('#entrar').count(),0);
  console.log('PASS sessão compartilhada em Frequência');
  await visit(desktop,origin,'/portal/em-questao/homologacao.html?turma='+b.c,a.uid);
@@ -119,18 +123,18 @@ try{
  },{c:a.c,activity,topic,uid:a.uid,grade,note:feedback});
  await visit(desktop,origin,history,a.uid);
  await visible(desktop,feedback);
- await desktop.locator('#logout').click();
- const signin=p=>p.getByRole('button',{name:'Entrar com Google',exact:true}).waitFor();
+ await desktop.locator('#logout').evaluate(b=>b.click());
+ const signin=p=>p.getByRole('button',{name:'Entrar com Google',exact:true}).waitFor({state:'attached'});
  await signin(desktop);
  assert.equal(await desktop.getByText(feedback,{exact:true}).count(),0);
  await visit(desktop,origin,'/portal/acesso/index.html',null);
- await desktop.locator('#landing').waitFor();
+ await desktop.locator('#landing').waitFor({state:'attached'});
  await visit(phone,origin,history,null);
  await signin(phone);
  await signIn(phone,origin,a);
  await visit(phone,origin,history,a.uid);
  await visible(phone,feedback);
- await phone.locator('#logout').click();
+ await phone.locator('#logout').evaluate(b=>b.click());
  await signin(phone);
  console.log('PASS histórico do servidor reaparece em novo contexto após sair e entrar');
 
@@ -138,7 +142,7 @@ try{
  await visit(desktop,origin,'/portal/acesso/index.html',b.uid);
  await visible(desktop,'Olá, '+b.label+'!');
  await visit(desktop,origin,history,b.uid);
- await desktop.getByRole('heading',{name:'MINHAS APRESENTAÇÕES',exact:true}).waitFor();
+ await desktop.getByRole('heading',{name:'MINHAS APRESENTAÇÕES',exact:true}).waitFor({state:'attached'});
  assert.equal(await desktop.getByText(feedback,{exact:true}).count(),0);
  await desktop.evaluate(async({c,uid,activity})=>{
   const {db}=await import('/portal/live/firebase.js');

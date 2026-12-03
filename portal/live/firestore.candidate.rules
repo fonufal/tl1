@@ -746,21 +746,49 @@ service cloud.firestore {
           && getAfter(attResultPath(uid,request.resource.data.windowId)).data.updatedAt == request.time;
       }
     }
+    // Normal records retain their existing path and own-history policy. A pilot
+    // activation must not make that path visible or writable from stale clients.
+    function portalNormalStudyMode() {
+      let snap = get(/databases/$(database)/documents/portalV2Config/current);
+      return snap == null || snap.data.get('pilotOnly', false) == false;
+    }
+    function portalStudyOwner(uid) {
+      return googleUser() && request.auth.uid == uid && request.auth.token.email is string;
+    }
+    function portalStudyWrite(classId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['unit','concept','rating','createdAt','classId','origin','practicedAt'])
+        && d.classId is string && d.classId == classId
+        && d.origin in ['local-legacy','portal-study']
+        && (!('practicedAt' in d) || (d.practicedAt is timestamp && d.practicedAt <= request.time))
+        && (d.origin != 'local-legacy' || !('practicedAt' in d))
+        && d.unit is string && d.unit.size() <= 200
+        && d.concept is string && d.concept.size() <= 200
+        && d.rating in ['review','partial','secure']
+        && d.createdAt == request.time;
+    }
     match /portalV2Study/{uid}/sessions/{sessionId} {
-      allow get, list: if googleUser() && request.auth.uid == uid && request.auth.token.email is string;
-      allow create: if googleUser() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['unit','concept','rating','createdAt','classId','origin','practicedAt'])
-        && portalVoiceEnabled() && request.resource.data.classId is string && portalMember(request.resource.data.classId)
-        && request.resource.data.origin in ['local-legacy','portal-study']
-        && (!('practicedAt' in request.resource.data) || (request.resource.data.practicedAt is timestamp
-          && request.resource.data.practicedAt <= request.time))
-        && (request.resource.data.origin != 'local-legacy' || !('practicedAt' in request.resource.data))
-        && request.resource.data.unit is string && request.resource.data.unit.size() <= 200
-        && request.resource.data.concept is string && request.resource.data.concept.size() <= 200
-        && request.resource.data.rating in ['review','partial','secure']
-        && request.resource.data.createdAt == request.time;
+      allow get, list: if portalStudyOwner(uid) && portalNormalStudyMode();
+      allow create: if portalStudyOwner(uid) && portalNormalStudyMode()
+        && portalVoiceEnabled() && request.resource.data.classId is string
+        && !request.resource.data.classId.matches('^piloto-.*$')
+        && portalMember(request.resource.data.classId) && portalStudyWrite(request.resource.data.classId);
       allow update: if false;
-      allow delete: if googleUser() && request.auth.uid == uid;
+      allow delete: if portalStudyOwner(uid) && portalNormalStudyMode();
+    }
+
+    // Pilot-only account history is scoped to its current assigned class; a
+    // feature shutdown, cutoff or revoked assignment blocks get/list and create.
+    function portalPilotStudyMember(classId, uid) {
+      let c = portalConfigData();
+      return portalStudyOwner(uid) && c.get('pilotOnly', false) == true
+        && classId.matches('^piloto-[a-z0-9-]+$')
+        && c.get('voiceStudyEnabled', false) == true && portalMember(classId);
+    }
+    match /portalV2Classes/{classId}/pilotStudy/{uid}/sessions/{sessionId} {
+      allow get, list: if portalPilotStudyMember(classId, uid);
+      allow create: if portalPilotStudyMember(classId, uid) && portalStudyWrite(classId);
+      allow update, delete: if false;
     }
 
     // Insert inside match /databases/{database}/documents, after the shared portal helpers.

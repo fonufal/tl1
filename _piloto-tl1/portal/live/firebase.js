@@ -4,6 +4,7 @@ import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} f
 import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,setDoc,updateDoc,runTransaction,writeBatch,serverTimestamp,onSnapshot,Timestamp,query,orderBy,limit} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {FIREBASE_CONFIG} from '../../apresentacoes/firebase-config.js';
 import {parseRoster,previewRoster,normalizeEmail,classifyRosterRow,ROSTER_INPUT_LIMIT,commitRosterChunks} from './roster.mjs';
+import {isVoicePilotPath} from './voice-study.mjs';
 import {validateActivity,publicQuestion,aggregate,summarizeOwn} from './core.mjs';
 const app=getApps().length?getApp():initializeApp(FIREBASE_CONFIG);
 export const auth=getAuth(app),db=getFirestore(app);
@@ -154,14 +155,29 @@ export async function saveLocation(classId,id,{name,latitude,longitude,accuracy,
  if(!name?.trim()||!Number.isFinite(latitude)||Math.abs(latitude)>90||!Number.isFinite(longitude)||Math.abs(longitude)>180||!Number.isFinite(accuracy)||accuracy<0||!Number.isFinite(radius)||radius<=accuracy)throw Error('Localização ou precisão insuficiente.');
  await setDoc(cls(classId,'locations',id),{name:name.trim(),latitude,longitude,accuracy,radius,updatedAt:serverTimestamp(),updatedBy:user().uid});
 }
+const studyPilotRoute=()=>typeof location!=='undefined'&&isVoicePilotPath(location.pathname);
+function studySessions(u,ctx,pilot){
+ if(pilot){
+  const c=ctx?.config;
+  const classId=ctx?.classes.find(x=>x.role==='student'&&x.id===ctx.activeClassId)?.id;
+  if(c?.pilotOnly!==true||c.voiceStudyEnabled!==true||!classId||
+    !/^piloto-[a-z0-9-]+$/.test(classId)||(c.pilotUntil?.toMillis?.()??0)<=Date.now())
+   throw Error('Histórico do piloto indisponível.');
+  return coll(classId,'pilotStudy',u.uid,'sessions');
+ }
+ if(ctx?.config.pilotOnly===true)throw Error('A sincronização do piloto não usa o histórico normal.');
+ return collection(db,'portalV2Study',u.uid,'sessions');
+}
 export async function saveStudySession({id,unit,concept,rating,origin='portal-study',practicedAt}){
  const u=user();
  if(typeof id!=='string'||!id||id.includes('/')||!['review','partial','secure'].includes(rating)||!['local-legacy','portal-study'].includes(origin))throw Error('Sessão inválida.');
  if([unit,concept].some(x=>typeof x!=='string'||!x.trim()||x.length>200))throw Error('Conceito ou unidade inválidos.');
  if(practicedAt!==undefined&&(origin==='local-legacy'||!Number.isSafeInteger(practicedAt)||practicedAt<=0||practicedAt>Date.now()))throw Error('Data de prática inválida.');
- const {classes,config}=await context(),classId=config.voiceStudyEnabled===true&&classes.find(c=>c.role==='student')?.id;
- if(!classId)throw Error('Não há matrícula ativa para sincronizar este estudo.');
- const ref=doc(db,'portalV2Study',u.uid,'sessions',id);
+ const pilot=studyPilotRoute(),ctx=await context();
+ if(user().uid!==u.uid)throw Error('A sessão mudou.');
+ const classId=ctx.config.voiceStudyEnabled===true&&ctx.classes.find(c=>c.role==='student'&&c.id===ctx.activeClassId)?.id;
+ if(!classId||(!pilot&&/^piloto-/.test(classId)))throw Error('Não há matrícula ativa para sincronizar este estudo.');
+ const ref=doc(studySessions(u,ctx,pilot),id);
  await runTransaction(db,async tx=>{
   const s=await tx.get(ref);
   if(s.exists()){
@@ -171,7 +187,9 @@ export async function saveStudySession({id,unit,concept,rating,origin='portal-st
   }
   tx.set(ref,{unit,concept,rating,origin,classId,createdAt:serverTimestamp(),...(practicedAt===undefined?{}:{practicedAt:Timestamp.fromMillis(practicedAt)})});
  });
- return (await getDocFromServer(ref)).exists();
+ const saved=await getDocFromServer(ref);
+ if(user().uid!==u.uid)throw Error('A sessão mudou.');
+ return saved.exists();
 }
 async function rosterClassContext(classId,writable=false){
  const ctx=await context(), selected=ctx.classes.find(c=>c.id===classId);
@@ -309,7 +327,13 @@ export async function publishNotice(classIds,title,body){
  for(const id of new Set(classIds))b.set(doc(coll(id,'publishedNotices')),{title,body,publishedAt:serverTimestamp()});
  await b.commit();
 }
-export async function ownStudy(){return (await getDocsFromServer(collection(db,'portalV2Study',user().uid,'sessions'))).docs.map(x=>({id:x.id,...x.data()}))}
+export async function ownStudy(){
+ const u=user(),pilot=studyPilotRoute(),ctx=pilot?await context():null;
+ if(user().uid!==u.uid)throw Error('A sessão mudou.');
+ const rows=await getDocsFromServer(studySessions(u,ctx,pilot));
+ if(user().uid!==u.uid)throw Error('A sessão mudou.');
+ return rows.docs.map(x=>({id:x.id,...x.data()}));
+}
 export async function requestAttendanceReview(classId,windowId,reason){
  await setDoc(cls(classId,'attendanceSchedule',windowId,'reviewRequests',user().uid),{reason:reason.trim(),createdAt:serverTimestamp()});
 }

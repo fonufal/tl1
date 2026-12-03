@@ -4,7 +4,9 @@ const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const concepts=window.TL1_CONCEPTS, units=window.TL1_UNITS;
 const readings=window.TL1_READINGS||{};
 const byId=Object.fromEntries(concepts.map(c=>[c.id,c]));
-const storeKey='tl1-study-v1';
+// Keep the historical production key unchanged. The reserved Pages path is not selected by query/hash.
+const pilotStudy=typeof location.pathname==='string'&&location.pathname.split('/').includes('_piloto-tl1');
+const storeKey=pilotStudy?'tl1-pilot:tl1-study-v1':'tl1-study-v1';
 const emptyStudy=()=>({sessions:0,ratings:{},units:{},recent:[]});
 let studyStore=storeKey;
 function readStudy(key){
@@ -17,6 +19,7 @@ const challengeLabels={explique:'Explique',compare:'Compare',conecte:'Conecte',e
 function save(){try{localStorage.setItem(studyStore,JSON.stringify(state));return true}catch{return false}}
 if(document.getElementById('study-sync')){
  window.TL1VoiceStudy={
+  namespace:pilotStudy?'pilot':'production',
   readLegacy:()=>readStudy(storeKey),
   useAccount(uid){
    const next=uid?storeKey+':'+encodeURIComponent(uid):storeKey;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {chronologically,dateMillis,downloadUrl,driveFileId,normalizeDraft,publicLesson,selectTargets} from '../course-core.mjs';
+import {validPilotTerm,courseTermAllowed,courseClassAllowed,chronologically,dateMillis,downloadUrl,driveFileId,normalizeDraft,publicLesson,selectTargets} from '../course-core.mjs';
 const pdf='fixture_ID_abcdefghijklmnop',original='fixture_ORIGINAL_abcdefghijklmnop';
 const row={term:'2026.2',scope:'TODAS',lessonId:'aula-1',date:'2026-12-03',completedTime:'16:00',state:'ministrada',unit:'Unidade',title:'Aula',description:'Descrição',pdfId:pdf,originalId:original,readings:[{title:'Texto',href:'https://example.test/reading'}]};
 const end=dateMillis(row.date,row.completedTime);
@@ -39,4 +39,21 @@ test('a per-class variant cannot go to another class; sort by actual dates',()=>
  assert.deepEqual(selectTargets({admin:true,classes},{...row,scope:'A'},['A']),['A']);
  assert.throws(()=>selectTargets({admin:true,classes},{...row,scope:'A'},['B']),/variante/);
  assert.deepEqual(chronologically([row,{...row,date:'2026-11-15',lessonId:'earlier'}]).map(x=>x.lessonId),['earlier','aula-1']);
+});
+
+test('strict pilot offer and currently scoped classrooms, without enabling normal offers in pilot',()=>{
+ const term='piloto-20261203',a=term+'-a',b=term+'-b';
+ const config={pilotOnly:true,activeTerm:term,classIds:[a,b]};
+ assert.equal(validPilotTerm(term),true);
+ assert.equal(validPilotTerm('piloto-20240229'),true);
+ for(const t of ['piloto-20260229','piloto-20261301','piloto-demo','piloto-2026-12-03','piloto-30261203','2026.2'])assert.equal(validPilotTerm(t),false,t);
+ assert.equal(courseTermAllowed(config,'2026.2'),false);
+ assert.equal(courseTermAllowed({pilotOnly:false},term),false);
+ assert.equal(courseClassAllowed(config,{id:a,term}),true);
+ assert.equal(courseClassAllowed(config,{id:'piloto-20261203-c',term}),false);
+ assert.equal(courseClassAllowed(config,{id:'A',term:'2026.2'}),false);
+ const profile={admin:true,config,classes:[{id:a,term},{id:b,term},{id:'A',term:'2026.2'}]};
+ assert.deepEqual(selectTargets(profile,{...row,term},[a,b]),[a,b]);
+ assert.throws(()=>selectTargets(profile,{...row,term},['A']));
+ assert.doesNotThrow(()=>normalizeDraft({...row,term,scope:a}));
 });

@@ -1,6 +1,6 @@
 import {doc,collection,getDocFromServer,getDocsFromServer,query,limit,runTransaction,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {auth,db,context} from '../live/firebase.js';
-import {validTerm,validId,normalizeDraft,publicLesson,selectTargets,chronologically} from './course-core.mjs';
+import {validTerm,courseTermAllowed,courseClassAllowed,normalizeDraft,publicLesson,selectTargets,chronologically} from './course-core.mjs?v=piloto-curso-1';
 const c=(id,...tail)=>doc(db,'portalV2Classes',id,...tail);
 const drafts=(term)=>collection(db,'portalV2CourseOffers',term,'drafts');
 const draftRef=(term,scope,lessonId)=>doc(drafts(term),scope+':'+lessonId);
@@ -16,7 +16,7 @@ async function freshAdmin(profile){
 }
 export async function listCourseLessons(profile,cls){
  assertSession(profile);
- if(profile.config?.courseLessonsEnabled!==true||!validId(cls?.id)||!['admin','historical','student'].includes(cls.role)||
+ if(profile.config?.courseLessonsEnabled!==true||!courseClassAllowed(profile.config,cls)||!['admin','historical','student'].includes(cls.role)||
  !profile.classes.some(x=>x.id===cls.id&&x.role===cls.role))throw Error('Acesso ao curso indisponível.');
  const snap=await getDocsFromServer(query(collection(db,'portalV2Classes',cls.id,'courseLessons'),limit(451)));
  assertSession(profile);
@@ -26,7 +26,7 @@ export async function listCourseLessons(profile,cls){
 export async function listCourseDrafts(profile,term){
  if(!validTerm(term))throw Error('Oferta inválida.');
  const fresh=await freshAdmin(profile);
- if(!fresh.classes.some(x=>x.term===term))throw Error('Oferta indisponível.');
+ if(!courseTermAllowed(fresh.config,term)||!fresh.classes.some(x=>x.term===term&&courseClassAllowed(fresh.config,x)))throw Error('Oferta indisponível.');
  const snap=await getDocsFromServer(query(drafts(term),limit(451)));
  assertSession(profile);
  if(snap.size>450)throw Error('Há mais rascunhos do que esta vista pode carregar.');
@@ -34,7 +34,7 @@ export async function listCourseDrafts(profile,term){
 }
 export async function saveCourseDraft(profile,input,expected=0){
  const d=normalizeDraft(input),fresh=await freshAdmin(profile);
- if(!fresh.classes.some(x=>x.term===d.term&&(x.status??'active')==='active'))throw Error('Oferta sem turma ativa.');
+ if(!courseTermAllowed(fresh.config,d.term)||!fresh.classes.some(x=>x.term===d.term&&courseClassAllowed(fresh.config,x)&&(x.status??'active')==='active'))throw Error('Oferta sem turma ativa.');
  if(d.scope!=='TODAS')selectTargets(fresh,d,[d.scope]);
  const ref=draftRef(d.term,d.scope,d.lessonId);
  const revision=await runTransaction(db,async tx=>{

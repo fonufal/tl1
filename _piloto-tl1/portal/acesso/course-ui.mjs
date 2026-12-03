@@ -1,5 +1,5 @@
-import {listCourseLessons,listCourseDrafts,saveCourseDraft,publishCourseDraft} from './course-api.mjs';
-import {downloadUrl,normalizeDraft} from './course-core.mjs';
+import {listCourseLessons,listCourseDrafts,saveCourseDraft,publishCourseDraft} from './course-api.mjs?v=piloto-curso-1';
+import {downloadUrl,normalizeDraft,courseClassAllowed} from './course-core.mjs?v=piloto-curso-1';
 const make=(tag,text='')=>{const el=document.createElement(tag);el.textContent=text;return el};
 const labelState={prevista:'Prevista',ministrada:'Ministrada',pendente:'Pendente'};
 const shortDate=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)?d.split('-').reverse().join('/'):null;
@@ -74,7 +74,7 @@ function adminModules(host,profile){
  const confirm=labelCheck(below,'Confirmo a publicação desta revisão para as turmas marcadas.');
  const publish=button('Publicar nas turmas marcadas');publish.className='primary';below.append(publish);below.hidden=true;
  const status=make('p');status.setAttribute('role','status');section.append(form,below,status);host.replaceChildren(section);
- const active=profile.classes.filter(c=>(c.status??'active')==='active'&&typeof c.term==='string'&&/^\d{4}[.][12]$/.test(c.term));
+ const active=profile.classes.filter(c=>(c.status??'active')==='active'&&courseClassAllowed(profile.config,c));
  for(const t of [...new Set(active.map(c=>c.term))].sort().reverse())option(term,t,t);
  let stored=null,loaded=[],generation=0,busy=false;
  const alive=()=>host.contains(section);

@@ -26,7 +26,7 @@ async function renderCourseRoute(page){
  for(const element of [lessons,panel])element.replaceChildren();
  if(profile?.config?.courseLessonsEnabled!==true||!['curso','admin'].includes(page))return;
  try {
-  const tools=await import('./course-ui.mjs');
+  const tools=await import('./course-ui.mjs?v=piloto-curso-1');
   const isCurrent=()=>op===courseRouteEpoch&&current===profile&&selected()?.id===cls?.id;
   if(!isCurrent())return;
   if(page==='curso')await tools.renderCourseLessons(lessons,{profile,cls,isCurrent});

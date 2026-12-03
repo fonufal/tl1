@@ -4,7 +4,7 @@ import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/ru
 import {doc,setDoc,getDoc,getDocs,collection,serverTimestamp,Timestamp,updateDoc,writeBatch} from 'firebase/firestore';
 import assert from 'node:assert/strict';
 if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Emulador obrigatório.');
-const env=await initializeTestEnvironment({projectId:'demo-tl1-portal',firestore:{rules:readFileSync(new URL('../firestore.candidate.rules',import.meta.url),'utf8')}});
+const env=await initializeTestEnvironment({projectId:'demo-tl1-portal',firestore:{rules:readFileSync(process.env.TL1_RULESET || new URL('../firestore.candidate.rules',import.meta.url),'utf8')}});
 const claims=email=>({email,email_verified:true,firebase:{sign_in_provider:'google.com'}});
 const dbA=env.authenticatedContext('a',claims('a@fale.ufal.br')).firestore(),dbB=env.authenticatedContext('b',claims('b@fale.ufal.br')).firestore(),dbAdmin=env.authenticatedContext('admin',claims('admin@fale.ufal.br')).firestore(),anon=env.unauthenticatedContext().firestore();
 const dbNew=env.authenticatedContext('new',claims('new@fale.ufal.br')).firestore();

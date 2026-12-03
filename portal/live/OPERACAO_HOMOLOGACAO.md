@@ -30,3 +30,13 @@ Roteiro de execução: [IMPLEMENTACAO_FINAL.md](../IMPLEMENTACAO_FINAL.md). Esta
 ## Referências oficiais
 
 [Login com popup/redirecionamento](https://firebase.google.com/docs/auth/web/redirect-best-practices), [mudança de exigência do Storage](https://firebase.google.com/docs/storage/faqs-storage-changes-announced-sept-2024), [quotas do Firestore](https://firebase.google.com/docs/firestore/quotas). Em GitHub Pages, não presumir o redirecionamento de autenticação com cookies bloqueados sem validar um arranjo oficialmente suportado; não foi feita migração de domínio.
+
+### Reconciliação observada no projeto vigente
+
+O ruleset ativo antecede os namespaces legados de quiz e frequência encontrados na branch principal. Para um **primeiro piloto isolado**, preserve literalmente a regra ativa e acrescente apenas a parte V2 validada. Revisão de acesso dos registros legados é uma mudança separada, dependente de validar os clientes e a política de migração; não acrescentar permissões V1 que não estão publicadas.
+
+Com a cópia privada e a impressão digital da origem inspecionada no console:
+
+`node portal/live/reconcile-production-rules.mjs <backup-privado> portal/live/firestore.candidate.rules <sha256-verificado> <saída-privada-nova>`
+
+O comando não implanta nada. Testar a saída contra o emulador antes de qualquer publicação; usar no teste legado expectativas relativas ao ruleset realmente ativo. Preservar a configuração com flags desativadas antes de qualquer piloto, além de conferir no console se a release não mudou desde a cópia. Não anexar os arquivos de origem/saída ao repositório.

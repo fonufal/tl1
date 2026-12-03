@@ -1,0 +1,77 @@
+// Emulador isolado. Execute depois de integrar course.rules.fragment às regras candidatas.
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
+import {doc,setDoc,getDocFromServer,getDocsFromServer,collection,writeBatch,serverTimestamp,Timestamp} from 'firebase/firestore';
+if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Emulador obrigatório.');
+const rules=readFileSync(process.env.TL1_RULESET||new URL('../../live/firestore.candidate.rules',import.meta.url),'utf8');
+const env=await initializeTestEnvironment({projectId:'demo-tl1-portal',firestore:{rules}});
+const email=uid=>uid+'@fale.ufal.br';
+const who=uid=>env.authenticatedContext(uid,{email:email(uid),email_verified:true,firebase:{sign_in_provider:'google.com'}}).firestore();
+const admin=who('admin'),a=who('a'),b=who('b'),outside=who('outside'),monitor=who('monitor'),old=who('old'),anon=env.unauthenticatedContext().firestore();
+const cls=(db,c,...parts)=>doc(db,'portalV2Classes',c,...parts);
+const lesson=(db,c,id='e1')=>cls(db,c,'courseLessons',id);
+const draft=(db,scope,id='e1')=>doc(db,'portalV2CourseOffers','2026.2','drafts',scope+':'+id);
+const fields={term:'2026.2',lessonId:'e1',date:'2026-12-01',state:'ministrada',unit:'Fictícia',title:'Encontro',description:'Descrição fictícia.',readings:[],pdfId:'fixture_pdf_1234567890'};
+const draftData=(scope,extra={})=>({...fields,scope,revision:1,originalId:'',completedTime:'17:00',updatedBy:'admin',updatedAt:serverTimestamp(),...extra});
+function draftBatch(scope,extra={}){
+ const x=draftData(scope,extra),ref=draft(admin,scope,x.lessonId),batch=writeBatch(admin);
+ batch.set(ref,x);batch.set(doc(ref,'versions',String(x.revision)),x);return batch.commit();
+}
+const published=(scope,extra={})=>({...fields,sourceScope:scope,revision:1,draftRevision:1,downloadVerified:true,availableAt:Timestamp.fromDate(new Date('2026-12-01T20:00:00Z')),publishedAt:serverTimestamp(),...extra});
+function publicationBatch(entries,db=admin){
+ const batch=writeBatch(db);
+ for(const [classId,data] of entries){const p=lesson(db,classId,data.lessonId);batch.set(p,data);batch.set(doc(p,'versions',String(data.revision)),data)}
+ return batch.commit();
+}
+try{
+ await env.clearFirestore();
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const db=ctx.firestore(),b=writeBatch(db);
+  b.set(doc(db,'admins','admin'),{active:true});
+  b.set(doc(db,'portalV2Config','current'),{enabled:true,courseLessonsEnabled:true,activeTerm:'2026.2',classIds:['c1','c2','old']});
+  for(const [id,uid] of [['c1','a'],['c2','b']]){
+   b.set(cls(db,id),{label:id,term:'2026.2',status:'active'});
+   b.set(cls(db,id,'eligibleEmails',email(uid)),{name:uid,active:true,uid});
+   b.set(cls(db,id,'members',uid),{name:uid,email:email(uid),boundAt:Timestamp.now()});
+   b.set(doc(db,'portalV2Offers','2026.2','emailAssignments',email(uid)),{classId:id,active:true});
+  }
+  b.set(cls(db,'c1','roles','monitor'),{active:true,email:email('monitor'),role:'monitor',scopes:['presentations']});
+  b.set(cls(db,'old'),{label:'archived',term:'2026.1',status:'archived'});
+  b.set(cls(db,'old','members','old'),{email:email('old'),historicalAccess:true});
+  b.set(lesson(db,'old'),{...published('old'),term:'2026.1'});
+  await b.commit();
+ });
+ await assertFails(setDoc(draft(admin,'TODAS'),draftData('TODAS')));
+ await assertSucceeds(draftBatch('TODAS'));
+ await assertFails(getDocFromServer(draft(a,'TODAS')));
+ const before=await assertSucceeds(getDocFromServer(lesson(a,'c1')));
+ assert.equal(before.exists(),false);
+ await assertFails(publicationBatch([['c1',published('TODAS')]],a));
+ const nextDay=new Date(Date.now()+86400000).toISOString().slice(0,10);
+ await assertSucceeds(draftBatch('TODAS',{lessonId:'future',date:nextDay}));
+ await assertFails(publicationBatch([['c1',published('TODAS',{lessonId:'future',date:nextDay,
+   availableAt:Timestamp.fromDate(new Date(nextDay+'T20:00:00Z'))})]]));
+ await assertFails(publicationBatch([['c1',published('TODAS',{availableAt:Timestamp.fromMillis(1)})]]));
+ await assertFails(publicationBatch([['c1',published('TODAS',{downloadVerified:false})]]));
+ await assertFails(setDoc(lesson(admin,'c1'),published('TODAS')));
+ await assertSucceeds(publicationBatch([['c1',published('TODAS')],['c2',published('TODAS')]]));
+ for(const user of [anon,outside,monitor,b])await assertFails(getDocFromServer(lesson(user,'c1')));
+ for(const [user,id] of [[a,'c1'],[b,'c2'],[old,'old']]){
+  const x=await assertSucceeds(getDocsFromServer(collection(user,'portalV2Classes',id,'courseLessons')));
+  assert.equal(x.size,1);
+ }
+ await assertFails(getDocFromServer(doc(lesson(a,'c1'),'versions','1')));
+ await assertFails(getDocFromServer(lesson(a,'old')));
+ await assertSucceeds(draftBatch('c1',{description:'Variante confirmada.'}));
+ const v=published('c1',{revision:2,description:'Variante confirmada.'});
+ await assertFails(publicationBatch([['c2',v]]));
+ await assertSucceeds(publicationBatch([['c1',v]]));
+ await assertFails(publicationBatch([['c1',published('TODAS',{revision:3})]]));
+ const previous=await assertSucceeds(getDocFromServer(doc(lesson(admin,'c1'),'versions','1')));
+ assert.equal(previous.data().sourceScope,'TODAS');
+ assert.equal((await getDocFromServer(lesson(b,'c2'))).data().description,fields.description);
+ await env.withSecurityRulesDisabled(ctx=>setDoc(cls(ctx.firestore(),'c1','eligibleEmails',email('a')),{active:false},{merge:true}));
+ await assertFails(getDocFromServer(lesson(a,'c1')));
+ console.log('Curso e leituras: autorização, rascunhos, prazo, ACL declarada, variantes, histórico e revogação conferidos no emulador.');
+}finally{await env.cleanup()}

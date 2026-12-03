@@ -11,17 +11,22 @@ const server=createServer(async(req,res)=>{
   if(!p.startsWith(root+'/')||!(p.includes('/portal/')||p.endsWith('/voz-alta.html')))throw Error();
   if(p.endsWith('/portal/live/firebase.js')){
    res.setHeader('content-type','text/javascript');
-   return res.end(`let state, fn;
+   return res.end(`let state;const listeners=[];
    export const auth={currentUser:null};
-   export const watchAuth=f=>{fn=f;f(null)};
-   export const logout=()=>{auth.currentUser=null;fn(null)};
-   export const login=()=>{state=new URLSearchParams(location.search).get('role');auth.currentUser={uid:state};fn(auth.currentUser)};
-   export async function context(){if(state==='blocked')throw Error('Vínculo ausente.');
-    return {admin:state==='admin',classes:[{id:'c1',label:'Turma fictícia',term:'demo',role:'student',name:'<img src=x onerror=alert(1)>',scopes:[],courseLinks:[{title:'Teste inseguro',url:'javascript:alert(1)'}]}],config:{}}}
+   export const watchAuth=f=>{listeners.push(f);f(null)};
+   export const logout=()=>{auth.currentUser=null;listeners.forEach(f=>f(null))};
+   export const login=()=>{state=new URLSearchParams(location.search).get('role');auth.currentUser={uid:state};listeners.forEach(f=>f(auth.currentUser))};
+   export async function context(){
+    if(state==='blocked')throw Object.assign(Error('Detalhe interno que nunca deve aparecer.'),{code:'portal/not-allowed'});
+    const admin=state==='admin',student=!admin;
+    return {uid:state,admin,isStudent:student,activeClassId:student?'c1':null,mainClassId:'c1',classes:[{id:'c1',label:'Turma fictícia',term:'demo',role:student?'student':'admin',name:'<img src=x onerror=alert(1)>',scopes:[],courseLinks:[{title:'Teste inseguro',url:'javascript:alert(1)'}]},{id:'old',label:'Turma arquivada fictícia',term:'demo-old',status:'archived',role:student?'historical':'admin',scopes:[]}],config:{activeTerm:'demo'}};
+   }
    export const publishedNotices=()=>[{title:'Aviso sintético',body:'Fixture'}];
    export const publishNotice=()=>Promise.resolve();
-   export const inspectRoster=()=>Promise.resolve({});
-   export const addRoster=()=>Promise.resolve({});
+   export const inspectRoster=(cid,raw)=>Promise.resolve({total:1,newCount:raw.includes('bloqueado')?0:1,indexCount:0,unchanged:0,invalid:[],duplicates:[],conflicts:raw.includes('bloqueado')?[{line:1,reason:'Vínculo ativo em outra turma.'}]:[],tooLarge:false});
+   export const addRoster=()=>Promise.resolve({added:1,indexed:0,unchanged:0});
+   export const listRoster=()=>Promise.resolve([]);
+   export const manageRoster=()=>Promise.resolve(true);
    `);
   }
   const full=req.url.split('?')[0].endsWith('/')?resolve(p,'index.html'):p;
@@ -35,17 +40,35 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'
 try{
  for(const [label,options,role] of [['desktop',{viewport:{width:1440,height:900}},'admin'],['mobile Chromium',devices['Pixel 7'],'student'],['mobile Chromium menor',{viewport:{width:320,height:660},isMobile:true,hasTouch:true},'blocked']]){
   const ua=await browser.newContext(options),p=await ua.newPage();
-  await p.goto('http://127.0.0.1:'+server.address().port+'/portal/acesso/?role='+role+'#admin');
+  await p.goto('http://127.0.0.1:'+server.address().port+'/portal/acesso/?role='+role+'&turma=old#admin');
   const btn=p.getByRole('button',{name:/Entrar com Google/i});
   await btn.click();
   if(role==='blocked'){
-   await p.getByText('Vínculo ausente.').waitFor();
+   await p.getByText('Esta conta não tem acesso ao portal.',{exact:false}).waitFor();
+   assert.equal(await p.getByText('Detalhe interno que nunca deve aparecer.').count(),0);
+   assert.equal(await p.getByRole('button',{name:/Trocar conta/i}).count(),1);
    assert.equal(await p.locator('#private').isVisible(),false);
   }else{
    await p.locator('#private').waitFor();
    assert.equal(await p.locator('#admin').isVisible(),role==='admin');
    assert.equal(await p.locator('#student-greeting img').count(),0);
+   if(role==='admin'){
+    await p.getByText('Turmas e estudantes',{exact:true}).click();
+    await p.getByLabel('E-mail Google autorizado').fill('bloqueado@example.test');
+    await p.getByRole('button',{name:'Conferir lista'}).click();
+    await p.getByText('Linha 1: Vínculo ativo em outra turma.').waitFor();
+    assert.equal(await p.getByRole('button',{name:'Adicionar ou regularizar vínculos'}).isEnabled(),false);
+    await p.getByLabel('E-mail Google autorizado').fill('externo@example.test');
+    await p.getByRole('button',{name:'Conferir lista'}).click();
+    await p.getByText('1 novos;', {exact:false}).waitFor();
+    await p.getByLabel('Confirmo a lista e a turma selecionada.').check();
+    await p.getByRole('button',{name:'Adicionar ou regularizar vínculos'}).click();
+    await p.getByText('Confirmação do servidor recebida.',{exact:false}).waitFor();
+   }
    if(role==='student'){
+    assert.equal(await p.locator('#class-choice').isVisible(),false);
+    assert.equal(await p.locator('label[for="class-choice"]').isVisible(),false);
+    assert.match(await p.locator('.student-context').textContent(),/Turma fictícia/);
     await p.getByRole('link',{name:/Curso e leituras/i}).first().click();
     assert.equal(await p.getByText('Teste inseguro').count(),0);
    }

@@ -55,10 +55,11 @@ try {
  await seed(async d=>{
   const batch=writeBatch(d),add=(ref,data)=>batch.set(ref,data);
   add(doc(d,'admins','prof'),{active:true});
-  add(cfg(d),{enabled:true,presentationsEnabled:true,classIds:['a','b']});
-  for(const c of ['a','b'])add(cls(d,c),{label:c,term:'demo',status:'active'});
+  add(cfg(d),{enabled:true,activeTerm:'2026.2',presentationsEnabled:true,classIds:['a','b']});
+  for(const c of ['a','b'])add(cls(d,c),{label:c,term:'2026.2',status:'active'});
   for(const [u,c,isActive] of [['ada','a',true],['bia','a',true],['caio','b',true],['davi','a',true],['eli','a',false]]){
    add(cls(d,c,'eligibleEmails',email(u)),{name:u,active:isActive,uid:u});
+   add(doc(d,'portalV2Offers','2026.2','emailAssignments',email(u)),{classId:c,active:isActive});
    add(cls(d,c,'members',u),{name:u,email:email(u),boundAt:clock()});
   }
   add(cls(d,'a','roles','mon'),{role:'monitor',active:true,email:email('mon'),scopes:['presentations']});

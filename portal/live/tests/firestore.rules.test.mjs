@@ -13,6 +13,7 @@ const dbOutside=env.authenticatedContext('external',claims('external@example.tes
 const dbProjector=env.authenticatedContext('projector',claims('projector@example.test')).firestore();
 const dbMonitor=env.authenticatedContext('monitor',claims('monitor@example.test')).firestore();
 const cls=(db,id,...p)=>doc(db,'portalV2Classes',id,...p);
+const index=(db,email)=>doc(db,'portalV2Offers','2026.2','emailAssignments',email);
 const live=(db,id='c1')=>cls(db,id,'quizLive','current');
 const ans=(db,uid,step='s001')=>cls(db,'c1','quizRuns','r1','rounds',step,'answers',uid);
 const payload=()=>({choice:0,confidence:'mid',submittedAt:serverTimestamp()});
@@ -21,13 +22,15 @@ try{
  await env.withSecurityRulesDisabled(async c=>{
   const db=c.firestore(),batch=writeBatch(db),add=(ref,data)=>batch.set(ref,data);
   add(doc(db,'admins','admin'),{active:true});
-  add(doc(db,'portalV2Config','current'),{enabled:true,quizEnabled:true,voiceStudyEnabled:true,classIds:['c1','c2']});
+  add(doc(db,'portalV2Config','current'),{enabled:true,activeTerm:'2026.2',quizEnabled:true,voiceStudyEnabled:true,classIds:['c1','c2']});
   for(const [id,uid,email] of [['c1','a','a@fale.ufal.br'],['c2','b','b@fale.ufal.br']]){
    add(cls(db,id),{label:id,term:'2026.2'});
    add(cls(db,id,'eligibleEmails',email),{name:uid,active:true,uid});
+   add(index(db,email),{classId:id,active:true});
    add(cls(db,id,'members',uid),{name:uid,email,boundAt:Timestamp.now()});
   }
   add(cls(db,'c1','eligibleEmails','new@fale.ufal.br'),{name:'Synthetic',active:true,uid:''});
+  add(index(db,'new@fale.ufal.br'),{classId:'c1',active:true});
   add(cls(db,'c1','eligibleEmails','external@example.test'),{name:'External',active:true,uid:''});
   add(cls(db,'c1','roles','projector'),{email:'projector@example.test',role:'projector',active:true,scopes:[]});
   add(cls(db,'c1','roles','monitor'),{email:'monitor@example.test',role:'monitor',active:true,scopes:['presentations']});
@@ -48,6 +51,27 @@ try{
  await assertFails(getDocs(collection(dbMonitor,'portalV2Classes','c1','eligibleEmails')));
  await assertFails(getDoc(cls(dbOutside,'c1','eligibleEmails','external@example.test')));
  await assertFails(getDoc(cls(dbA,'c1','eligibleEmails','new@fale.ufal.br')));
+ const guestEmail='guest+alias@example.test';
+ const guest=env.authenticatedContext('guest',claims(guestEmail)).firestore();
+ await assertFails(setDoc(cls(dbAdmin,'c1','eligibleEmails',guestEmail),{active:true,uid:'',name:''}));
+ await assertFails(setDoc(index(dbAdmin,guestEmail),{active:true,classId:'c1'}));
+ await assertFails(setDoc(index(guest,guestEmail),{active:true,classId:'c1'}));
+ const addExternal=writeBatch(dbAdmin);
+ addExternal.set(cls(dbAdmin,'c1','eligibleEmails',guestEmail),{active:true,uid:'',name:''});
+ addExternal.set(index(dbAdmin,guestEmail),{active:true,classId:'c1'});
+ await assertSucceeds(addExternal.commit());
+ await assertSucceeds(getDoc(index(guest,guestEmail)));
+ await assertFails(getDoc(index(dbA,guestEmail)));
+ await assertFails(getDoc(cls(guest,'c2','eligibleEmails',guestEmail)));
+ await assertFails(setDoc(cls(dbAdmin,'c2','eligibleEmails',guestEmail),{active:true,uid:'',name:''}));
+ const bindGuest=writeBatch(guest);
+ bindGuest.update(cls(guest,'c1','eligibleEmails',guestEmail),{uid:'guest',boundAt:serverTimestamp()});
+ bindGuest.set(cls(guest,'c1','members','guest'),{name:'',email:guestEmail,boundAt:serverTimestamp()});
+ await assertSucceeds(bindGuest.commit());
+ await assertSucceeds(getDoc(live(guest)));
+ const audit=doc(dbAdmin,'portalV2Offers','2026.2','rosterAudit','event');
+ await assertSucceeds(setDoc(audit,{by:'admin',email:guestEmail,action:'add',from:null,to:'c1',at:serverTimestamp()}));
+ await assertFails(updateDoc(audit,{to:'c2'}));
  await assertFails(updateDoc(live(dbAdmin),{phase:'closed',closeMode:'expiry',updatedAt:serverTimestamp()}));
  const bind=(db,uid)=>{
    const b=writeBatch(db);

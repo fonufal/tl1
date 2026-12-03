@@ -409,6 +409,40 @@ service cloud.firestore {
     function portalMembership(classId, uid) {
       return /databases/$(database)/documents/portalV2Classes/$(classId)/members/$(uid);
     }
+    function portalOfferAssignment(term, email) {
+      return /databases/$(database)/documents/portalV2Offers/$(term)/emailAssignments/$(email);
+    }
+    function portalClassRecord(classId) {
+      return get(/databases/$(database)/documents/portalV2Classes/$(classId)).data;
+    }
+    function portalConfigData() {
+      return get(/databases/$(database)/documents/portalV2Config/current).data;
+    }
+    function portalAssignedTo(classId) {
+      let config = portalConfigData();
+      let c = portalClassRecord(classId);
+      let term = config.get('activeTerm', '');
+      return config.enabled == true && term is string && term != ''
+        && c.term == term && c.get('status', 'active') == 'active'
+        && portalAssignmentMatches(term, classId);
+    }
+    function portalAssignmentMatches(term, classId) {
+      let assigned = get(portalOfferAssignment(term, portalEmail()));
+      return assigned != null && assigned.data.active == true && assigned.data.classId == classId;
+    }
+    function activeAssignmentAfter(term, email, classId) {
+      let next = getAfter(portalOfferAssignment(term, email));
+      return next != null && next.data.active == true && next.data.classId == classId;
+    }
+    function portalAdminEnrollment(classId, email) {
+      let c = portalClassRecord(classId);
+      let d = request.resource.data;
+      return portalAdmin() && email.matches('^[^@/ ]+@[^@/ ]+[.][^@/ ]+$') && email == email.lower()
+        && d.active is bool && d.uid is string
+        && (!d.active || (c.get('status', 'active') == 'active'
+          && c.term == portalConfigData().get('activeTerm', '')
+          && activeAssignmentAfter(c.term, email, classId)));
+    }
     function portalMembershipMatches(classId) {
       let member = get(portalMembership(classId, request.auth.uid));
       let enrollment = get(portalEnrollment(classId));
@@ -418,10 +452,7 @@ service cloud.firestore {
     function portalMember(classId) {
       return googleUser()
         && request.auth.token.email is string
-        && portalEmail().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$')
-        && portalEnabled()
-        && get(/databases/$(database)/documents/portalV2Classes/$(classId)).data.get('status', 'active') == 'active'
-        && portalMembershipMatches(classId);
+        && portalAssignedTo(classId) && portalMembershipMatches(classId);
     }
     // Staff grants are provisioned by the professor, never by the client.
     function portalStaff(classId) {
@@ -439,12 +470,12 @@ service cloud.firestore {
     }
     function portalHistorical(classId) {
       return googleUser() && request.auth.token.email is string
-        && portalEmail().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$')
+        && portalClassRecord(classId).get('status','active') == 'archived'
         && get(portalMembership(classId, request.auth.uid)).data.email == portalEmail()
         && get(portalMembership(classId, request.auth.uid)).data.get('historicalAccess', false) == true;
     }
     function portalEnabled() {
-      return get(/databases/$(database)/documents/portalV2Config/current).data.enabled == true;
+      return portalConfigData().enabled == true;
     }
     function portalQuizEnabled() {
       return portalEnabled() && get(/databases/$(database)/documents/portalV2Config/current).data.get('quizEnabled', false) == true;
@@ -461,6 +492,31 @@ service cloud.firestore {
     match /portalV2Config/{id} {
       allow get: if googleUser() && id == 'current';
       allow list, write: if portalAdmin();
+    }
+    match /portalV2Offers/{term}/rosterAudit/{id} {
+      allow get,list: if portalAdmin();
+      allow create: if portalAdmin() && term == portalConfigData().get('activeTerm','')
+        && request.resource.data.keys().hasOnly(['by','email','action','from','to','at'])
+        && request.resource.data.by == request.auth.uid && request.resource.data.at == request.time
+        && request.resource.data.email is string && request.resource.data.email == request.resource.data.email.lower()
+        && request.resource.data.action in ['add','index','edit','revoke','reactivate','transfer']
+        && (request.resource.data.from == null || request.resource.data.from is string)
+        && (request.resource.data.to == null || request.resource.data.to is string);
+      allow update,delete: if false;
+    }
+    match /portalV2Offers/{term}/emailAssignments/{email} {
+      allow get: if portalAdmin() || (googleUser() && request.auth.token.email is string
+        && portalEnabled() && term == portalConfigData().get('activeTerm','') && email == portalEmail());
+      allow list: if portalAdmin();
+      allow create, update: if portalAdmin() && term == portalConfigData().get('activeTerm','')
+        && email == email.lower() && email.matches('^[^@/ ]+@[^@/ ]+[.][^@/ ]+$')
+        && request.resource.data.classId is string && request.resource.data.active is bool
+        && (!request.resource.data.active || (
+          portalClassRecord(request.resource.data.classId).term == term
+          && portalClassRecord(request.resource.data.classId).get('status','active') == 'active'
+          && getAfter(/databases/$(database)/documents/portalV2Classes/$(request.resource.data.classId)/eligibleEmails/$(email)).data.active == true
+        ));
+      allow delete: if false;
     }
     match /portalV2Activities/{activityId} {
       allow read, write: if portalAdmin();
@@ -485,11 +541,14 @@ service cloud.firestore {
       }
       match /noticeDrafts/{noticeId} { allow read, write: if portalAdmin(); }
       match /eligibleEmails/{email} {
-        allow get: if portalAdmin() || (portalEnabled() && googleUser() && email == portalEmail() && email.matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$'));
-        allow list, create, delete: if portalAdmin();
-        allow update: if portalAdmin() || (
-          portalEnabled() && googleUser() && email == portalEmail() && resource.data.active == true
-          && get(/databases/$(database)/documents/portalV2Classes/$(classId)).data.get('status', 'active') == 'active'
+        allow get: if portalAdmin() || (googleUser() && request.auth.token.email is string && email == portalEmail()
+          && portalAssignedTo(classId));
+        allow list: if portalAdmin();
+        allow delete: if false;
+        allow create: if portalAdminEnrollment(classId,email);
+        allow update: if portalAdminEnrollment(classId,email) || (
+          googleUser() && request.auth.token.email is string && email == portalEmail()
+          && resource.data.active == true && portalAssignedTo(classId)
           && (!('uid' in resource.data) || resource.data.uid == '')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid','boundAt'])
           && request.resource.data.uid == request.auth.uid
@@ -501,13 +560,11 @@ service cloud.firestore {
         allow get: if portalAdmin() || (googleUser() && uid == request.auth.uid);
         allow list, update, delete: if portalAdmin();
         allow create: if portalAdmin() || (
-          portalEnabled() && googleUser() && uid == request.auth.uid
-          && get(/databases/$(database)/documents/portalV2Classes/$(classId)).data.get('status', 'active') == 'active'
+          googleUser() && request.auth.token.email is string && uid == request.auth.uid && portalAssignedTo(classId)
           && request.resource.data.keys().hasOnly(['email','name','boundAt'])
           && request.resource.data.email == portalEmail()
-          && portalEmail().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$')
           && get(portalEnrollment(classId)).data.active == true
-          && get(portalEnrollment(classId)).data.name == request.resource.data.name
+          && get(portalEnrollment(classId)).data.get('name','') == request.resource.data.name
           && getAfter(portalEnrollment(classId)).data.uid == uid
           && request.resource.data.boundAt == request.time
         );
@@ -675,8 +732,7 @@ service cloud.firestore {
       }
     }
     match /portalV2Study/{uid}/sessions/{sessionId} {
-      allow get, list: if googleUser() && request.auth.uid == uid
-        && request.auth.token.email is string && portalEmail().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$');
+      allow get, list: if googleUser() && request.auth.uid == uid && request.auth.token.email is string;
       allow create: if googleUser() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['unit','concept','rating','createdAt','classId','origin','practicedAt'])
         && portalVoiceEnabled() && request.resource.data.classId is string && portalMember(request.resource.data.classId)
@@ -901,6 +957,100 @@ service cloud.firestore {
         allow create: if presentationsEnabled() && portalMember(c) && u == request.auth.uid && activeVote()
           && request.resource.data.keys().hasOnly(['score','at']) && request.resource.data.score is int
           && pScore(request.resource.data.score) && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // Inserir dentro de match /databases/{database}/documents; depende dos helpers do portal.
+    function courseEnabled() {
+      return portalEnabled() && get(/databases/$(database)/documents/portalV2Config/current).data.get('courseLessonsEnabled', false) == true;
+    }
+    function courseClass(classId) {
+      return get(/databases/$(database)/documents/portalV2Classes/$(classId)).data;
+    }
+    function courseId(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{1,80}$');
+    }
+    function courseMetadata(d) {
+      return d.term is string && d.term.matches('^[0-9]{4}[.][12]$')
+        && courseId(d.lessonId)
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.state in ['prevista','ministrada','pendente']
+        && d.unit is string && d.unit.size() > 0 && d.unit.size() <= 120
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 180
+        && d.description is string && d.description.size() <= 2500
+        && (d.state == 'ministrada' ? d.description.size() > 0 : d.description == '')
+        && d.readings is list && d.readings.size() <= 10
+        && d.pdfId is string
+        && (d.pdfId == '' || (d.state == 'ministrada' && d.pdfId.matches('^[A-Za-z0-9_-]{20,120}$')))
+        && d.revision is int && d.revision > 0;
+    }
+    function courseDraftWrite(term, draftId) {
+      let d = request.resource.data;
+      let rev = string(d.revision);
+      return d.keys().hasOnly(['term','lessonId','scope','date','state','unit','title','description','readings','pdfId','originalId','completedTime','revision','updatedAt','updatedBy'])
+        && courseMetadata(d) && term == d.term && courseId(d.scope)
+        && draftId == d.scope + ':' + d.lessonId
+        && (d.scope == 'TODAS' || (courseClass(d.scope).term == term && courseClass(d.scope).get('status','active') == 'active'))
+        && d.originalId is string && (d.originalId == '' || d.originalId.matches('^[A-Za-z0-9_-]{20,120}$'))
+        && d.completedTime is string && (d.completedTime == '' || d.completedTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
+        && d.updatedAt == request.time && d.updatedBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/portalV2CourseOffers/$(term)/drafts/$(draftId)/versions/$(rev)).data == d;
+    }
+    match /portalV2CourseOffers/{term}/drafts/{draftId} {
+      allow get, list: if courseEnabled() && portalAdmin();
+      allow create: if courseEnabled() && portalAdmin() && request.resource.data.revision == 1 && courseDraftWrite(term, draftId);
+      allow update: if courseEnabled() && portalAdmin()
+        && request.resource.data.revision == resource.data.revision + 1 && courseDraftWrite(term, draftId);
+      allow delete: if false;
+      match /versions/{rev} {
+        allow get, list: if courseEnabled() && portalAdmin();
+        allow create: if courseEnabled() && portalAdmin()
+          && rev == string(request.resource.data.revision) && request.resource.data.updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/portalV2CourseOffers/$(term)/drafts/$(draftId)).data == request.resource.data;
+        allow update, delete: if false;
+      }
+    }
+    function courseLocalEnd(day, clock) {
+      return timestamp.date(int(day[0:4]), int(day[5:7]), int(day[8:10]))
+        + duration.value(180 + int(clock[0:2]) * 60 + int(clock[3:5]), 'm');
+    }
+    function coursePublication(classId, lessonId) {
+      let d = request.resource.data;
+      let term = d.term;
+      let draftId = d.sourceScope + ':' + lessonId;
+      let draft = get(/databases/$(database)/documents/portalV2CourseOffers/$(term)/drafts/$(draftId)).data;
+      let rev = string(d.revision);
+      return d.keys().hasOnly(['term','lessonId','sourceScope','date','state','unit','title','description','readings','pdfId','downloadVerified','availableAt','revision','draftRevision','publishedAt'])
+        && courseMetadata(d) && d.lessonId == lessonId && term == courseClass(classId).term
+        && courseClass(classId).get('status','active') == 'active'
+        && d.sourceScope in ['TODAS',classId]
+        && d.draftRevision == draft.revision && d.date == draft.date && d.state == draft.state
+        && d.unit == draft.unit && d.title == draft.title && d.description == draft.description
+        && d.readings == draft.readings && d.pdfId == draft.pdfId
+        && (d.state != 'ministrada' || draft.completedTime != '')
+        && d.downloadVerified == (d.pdfId != '')
+        && d.availableAt is timestamp
+        && d.availableAt == courseLocalEnd(d.date, d.state == 'ministrada' ? draft.completedTime : '00:00')
+        && d.availableAt <= request.time
+        && d.publishedAt == request.time
+        && getAfter(/databases/$(database)/documents/portalV2Classes/$(classId)/courseLessons/$(lessonId)/versions/$(rev)).data == d;
+    }
+    match /portalV2Classes/{classId}/courseLessons/{lessonId} {
+      allow get, list: if courseEnabled() && (portalAdmin() || portalMember(classId)
+        || (courseClass(classId).get('status','active') == 'archived' && portalHistorical(classId)));
+      allow create: if courseEnabled() && portalAdmin() && request.resource.data.revision == 1
+        && coursePublication(classId, lessonId);
+      allow update: if courseEnabled() && portalAdmin()
+        && request.resource.data.revision == resource.data.revision + 1
+        && !(resource.data.sourceScope == classId && request.resource.data.sourceScope == 'TODAS')
+        && coursePublication(classId, lessonId);
+      allow delete: if false;
+      match /versions/{rev} {
+        allow get, list: if courseEnabled() && portalAdmin();
+        allow create: if courseEnabled() && portalAdmin()
+          && rev == string(request.resource.data.revision) && request.resource.data.publishedAt == request.time
+          && getAfter(/databases/$(database)/documents/portalV2Classes/$(classId)/courseLessons/$(lessonId)).data == request.resource.data;
         allow update, delete: if false;
       }
     }

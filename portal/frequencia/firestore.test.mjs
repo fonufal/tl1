@@ -35,10 +35,12 @@ async function privateSeed() {
   await env.withSecurityRulesDisabled(async c=>{
     const db=c.firestore();
     await Promise.all(Object.entries({
-      'portalV2Config/current':{enabled:true,attendanceCandidate:true,classIds:['a','b']},
+      'portalV2Config/current':{enabled:true,activeTerm:'2026.2',attendanceCandidate:true,classIds:['a','b']},
       'admins/prof':{active:true},
-      'portalV2Classes/a':{label:'A',term:'demo',status:'active'},
-      'portalV2Classes/b':{label:'B',term:'demo',status:'active'},
+      'portalV2Classes/a':{label:'A',term:'2026.2',status:'active'},
+      'portalV2Classes/b':{label:'B',term:'2026.2',status:'active'},
+      'portalV2Offers/2026.2/emailAssignments/alice@fale.ufal.br':{classId:'a',active:true},
+      'portalV2Offers/2026.2/emailAssignments/bob@fale.ufal.br':{classId:'b',active:true},
       [path+'members/alice']:{email:'alice@fale.ufal.br'},
       [path+'eligibleEmails/alice@fale.ufal.br']:{active:true,uid:'alice'},
       'portalV2Classes/b/members/bob':{email:'bob@fale.ufal.br'},

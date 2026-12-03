@@ -9,10 +9,12 @@ const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.TL1_PLAYWRIGHT ?? 'playwright');
 const root=new URL('../../',import.meta.url).pathname;
 const fake=`
-const admin=new URL(location.href).searchParams.get('fake')!=='student';
+const branch=new URL(location.href).searchParams.get('fake');
+if(branch)sessionStorage.setItem('fixture-mode',branch);
+const admin=sessionStorage.getItem('fixture-mode')!=='student';
 export const watchAuth=f=>f({uid:'fixture-only'});
 export const login=async()=>{},logout=async()=>{};
-export const context=async()=>({uid:'fixture-only',admin,classes:[{id:'a',label:'Turma fictícia A',term:'Simulação'},{id:'b',label:'Turma fictícia B',term:'Simulação'}]});
+export const context=async()=>({uid:'fixture-only',admin,activeClassId:admin?null:'a',mainClassId:'a',classes:[{id:'a',label:'Turma fictícia A',term:'Simulação',role:admin?'admin':'student'},{id:'b',label:'Turma fictícia B',term:'Simulação',role:admin?'admin':'historical'}]});
 export const loadOwn=async id=>id==='a'?[{date:'2026-12-07',phase:'start',state:'present',origin:'admin'}]:[];
 export const loadOffice=async id=>({windows:[{id:'2026-12-07-start',date:'2026-12-07',phase:'start',version:1}],locations:[{id:'sala',name:'Sala fictícia'}],members:[{id:'s',name:'Estudante fictício '+id,officialId:'fixture-id'}]});
 export const storeWindow=async()=>true,storeLocation=async()=>true,storeCorrection=async()=>['confirmed-fixture'];
@@ -58,8 +60,10 @@ test('Candidato discente em Chromium móvel simulado: apenas histórico e pedido
   await p.locator('#review-reason').fill('Razão fictícia');
   await p.locator('#review-form button[type=submit]').click();
   await p.getByText('Solicitação confirmada. Ela não é comprovante de presença.',{exact:true}).waitFor();
-  await p.locator('#turma').selectOption('b');
+  assert.equal(await p.locator('#turma').count(),0);
+  await p.getByRole('link',{name:'Turma fictícia B · Simulação'}).click();
   await p.getByText('Nenhum registro confirmado para esta turma.',{exact:true}).waitFor();
+  assert.equal(await p.locator('#review-form').count(),0);
   assert.deepEqual(errors,[]);
   await p.close();
 });

@@ -7,7 +7,7 @@ const fixture=`
  let active=null,own=null,joined=false,cb=null,logged=true,bank=[];
  const lobby={runId:'r1',title:'Atividade fictícia',total:1,phase:'lobby',index:-1};
  const step={...lobby,index:0,phase:'question',stepId:'s001',type:'reconsider',prompt:'Enunciado fictício para conferência',options:['Alfa','Beta'],confidenceEnabled:true,openedAt:{toMillis:()=>Date.now()},seconds:30};
- export const context=async()=>({uid:'fixture',admin:role==='admin',classes:[{id:'a',label:'Turma de teste',term:'HOM',role}],config:{}});
+ export const context=async()=>({uid:'fixture',admin:role==='admin',activeClassId:role==='student'?'a':null,mainClassId:'a',classes:[{id:'a',label:'Turma de teste',term:'HOM',role},...(role==='student'?[{id:'archive',status:'archived',label:'Oferta anterior',term:'ANT',role:'historical'}]:[])],config:{}});
  let watcher;
  export const watchAuth=f=>{watcher=f;setTimeout(()=>f({uid:'fixture'}),0);return ()=>{}};
  export const login=async()=>watcher({uid:'fixture'});
@@ -19,7 +19,7 @@ const fixture=`
  export const answer=async(c,v,choice,confidence)=>{own={choice,confidence};return {saved:own,same:true}};
  export const listActivities=async()=>bank;
  export const saveVersion=async(pkg,defaultSeconds,scope)=>{bank.push({id:'fixture',package:pkg,status:'draft',scope,defaultSeconds});return 'fixture'};
- export const history=async()=>[{id:'r2',title:'Sessão fictícia anterior',summary:{sent:0,steps:1,evaluated:0,correct:0},detailsReleased:false}];
+ export const history=async c=>c==='archive'?[]:[{id:'r2',title:'Sessão fictícia anterior',summary:{sent:0,steps:1,evaluated:0,correct:0},detailsReleased:false}];
  export const counts=async()=>({participants:1,answered:0});
  export const approveDraft=async()=>{bank[0].status='approved'};
  export const activate=async()=>{cb(active=lobby,false)};
@@ -42,7 +42,8 @@ test('Entrada aprovada, controles e privacidade de apresentação em Chromium de
   const phone=await browser.newContext(devices['Pixel 7']), desktop=await browser.newContext({viewport:{width:1366,height:768}});
   const errors=[];
   const s=await phone.newPage();s.on('pageerror',e=>errors.push(e.message));
-  await s.goto(url+'?role=student#student');
+  await s.goto(url+'?role=student&turma=archive#student');
+  assert.equal(await s.locator('#class').count(),0);
   await s.getByRole('button',{name:'Entrar na atividade'}).click();
   await s.getByRole('button',{name:'A Alfa'}).click();
   await s.getByLabel('Confiança na resposta',{exact:false}).selectOption('high');

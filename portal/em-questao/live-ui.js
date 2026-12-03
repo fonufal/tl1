@@ -16,7 +16,7 @@ const actions=(...x)=>'<div class="eq-actions">'+x.join('')+'</div>';
 const selectedClass=()=>ctx?.classes.find(x=>x.id===cid);
 const isActiveClass=x=>x?.active!==false&&(!x?.status||x.status==='active');
 const canProject=()=>ctx?.admin||selectedClass()?.canProject===true||selectedClass()?.role==='projector';
-const canAnswer=()=>ctx&&!ctx.admin&&selectedClass()?.role!=='projector'&&selectedClass()?.role!=='monitor'&&selectedClass()?.role!=='historical';
+const canAnswer=()=>Boolean(ctx&&!ctx.admin&&ctx.activeClassId===cid&&selectedClass()?.role==='student');
 const ts=x=>x?.toMillis?.()??0;
 const nowMs=()=>Date.now();
 function remain(){return Math.max(0,Math.ceil((ts(live?.openedAt)+1000*(live?.seconds??0)-nowMs())/1000))}
@@ -29,7 +29,7 @@ function emitError(err){console.warn('Operação Em questão não confirmada.',e
 async function work(fn){if(waiting)return;waiting=true;msg('');stage.setAttribute('aria-busy','true');try{await fn()}catch(err){emitError(err)}finally{waiting=false;stage.removeAttribute('aria-busy');render()}}
 function subscribe(){
  sub?.();sub=null;scopeVersion++;ownVersion++;ownKey='';stageId='';live=null;synced=false;joined=false;stored=null;counts=null;lastAuto='';listening=false;
- if(!ctx||!cid){render();return}
+ if(!ctx||!cid||(!ctx.admin&&!canAnswer()&&!canProject())){render();return}
  const token=scopeVersion;listening=true;
  sub=fb.watchLive(cid,(value,cached)=>{
   if(token!==scopeVersion)return;
@@ -58,12 +58,13 @@ async function refreshCounts(){
  try{const n=await fb.counts(c,v);if(id===refreshId&&cid===c&&live?.runId===v.runId&&live?.stepId===v.stepId){counts=n;const el=document.querySelector('#teacher-counts');if(el)el.textContent=n.answered+' respostas / '+n.participants+' participantes'}}catch(err){if(id===refreshId)counts=null}
 }
 function classChooser(){
+ if(!ctx?.admin&&selectedClass()?.role!=='projector')return '';
  if((ctx?.classes.length??0)<2)return '';
  return '<label class="eq-field"><span>Turma</span><select id="class">'+escOptions(ctx.classes.map(x=>[x.id,x.label||x.id]),cid)+'</select></label>';
 }
 function chooseClassBindings(){document.querySelector('#class')?.addEventListener('change',ev=>{const c=ev.target.value;if(!ctx.classes.some(x=>x.id===c))return;cid=c;history=[];listing=[];report=null;detail=null;subscribe();onRoute()})}
 function landing(authenticated=false){
- show('<div class="eq-grid center"><div>'+head('TEORIA LINGUÍSTICA 1','EM QUESTÃO')+'<p class="lead">Atividade de compreensão, aplicação e discussão de teorias linguísticas, realizada em sala de aula. Compare conceitos e perspectivas teóricas, examine argumentos e interprete evidências.</p><p>As respostas são individuais. Não há classificação, prêmio por velocidade ou nota automática.</p></div><div class="eq-rule">'+(authenticated?classChooser()+'<h2>'+(synced?'Nenhuma atividade em andamento':listening?'Aguardando confirmação do servidor':'Sem conexão confirmada')+'</h2><p>Quando o professor iniciar uma sessão para sua turma, esta página será atualizada.</p>'+actions(link('mine','Meus resultados')):'<h2>Entre com sua conta institucional</h2>'+actions(button('signin','Entrar com Google ↗',true,waiting)))+'</div></div>');
+ show('<div class="eq-grid center"><div>'+head('TEORIA LINGUÍSTICA 1','EM QUESTÃO')+'<p class="lead">Atividade de compreensão, aplicação e discussão de teorias linguísticas, realizada em sala de aula. Compare conceitos e perspectivas teóricas, examine argumentos e interprete evidências.</p><p>As respostas são individuais. Não há classificação, prêmio por velocidade ou nota automática.</p></div><div class="eq-rule">'+(authenticated?classChooser()+'<h2>'+(synced?'Nenhuma atividade em andamento':listening?'Aguardando confirmação do servidor':'Sem conexão confirmada')+'</h2><p>Quando o professor iniciar uma sessão para sua turma, esta página será atualizada.</p>'+actions(link('mine','Meus resultados')):'<h2>Entre com sua conta Google autorizada</h2>'+actions(button('signin','Entrar com Google ↗',true,waiting)))+'</div></div>');
  on('signin',()=>work(fb.login));chooseClassBindings();
 }
 const phaseLine=v=>'<p class="meta">'+e(TYPES[v.type]||'Atividade')+' · '+(v.index+1)+' / '+e(v.total)+'</p>';
@@ -199,8 +200,8 @@ function mine(){
  if(detail){
   show(head('ÁREA DO ESTUDANTE','MEUS RESULTADOS')+detail.map(x=>'<details class="eq-detail"><summary>'+e(x.prompt)+'</summary><p>'+(x.choice===null?'Sem resposta confirmada.':'Sua resposta: '+ABC[x.choice]+' · '+e(x.options[x.choice]))+'</p>'+(x.correct==null?'':'<p>Resposta esperada: '+ABC[x.correct]+' · '+e(x.options[x.correct])+'</p><p>'+e(x.explanation)+'</p><small>'+e(x.source)+'</small>')+'</details>').join('')+actions(button('back-mine','Voltar')));on('back-mine',()=>{detail=null;render()});return;
  }
- show(head('ÁREA DO ESTUDANTE','MEUS RESULTADOS')+classChooser()+(history.length?'<div class="eq-list">'+history.map((x,i)=>'<div><div><strong>'+e(x.title)+'</strong><p>'+e(x.summary?.sent)+' / '+e(x.summary?.steps)+' respostas confirmadas.</p><p>'+e(x.summary?.correct)+' / '+e(x.summary?.evaluated)+' respostas esperadas entre as etapas avaliáveis.</p><small>'+(x.detailsReleased?'Detalhes disponíveis.':'Detalhes aguardando liberação docente.')+'</small></div>'+(x.detailsReleased?button('details-'+i,'Abrir detalhes'):'')+'</div>').join('')+'</div>':'<p>Nenhuma sessão concluída disponível para você nesta turma.</p>')+actions(link('student','Voltar')));
- chooseClassBindings();history.forEach((x,i)=>on('details-'+i,()=>work(async()=>{detail=await fb.ownDetails(cid,x.id);if(!detail.length){detail=null;throw Error('Nenhum detalhe disponível.')}})));
+ show(head('ÁREA DO ESTUDANTE','MEUS RESULTADOS')+classChooser()+(history.length?'<div class="eq-list">'+history.map((x,i)=>'<div><div><strong>'+e(x.title)+'</strong><p>'+e(x.summary?.sent)+' / '+e(x.summary?.steps)+' respostas confirmadas.</p><p>'+e(x.summary?.correct)+' / '+e(x.summary?.evaluated)+' respostas esperadas entre as etapas avaliáveis.</p><small>'+(x.detailsReleased?'Detalhes disponíveis.':'Detalhes aguardando liberação docente.')+'</small></div>'+(x.detailsReleased?button('details-'+i,'Abrir detalhes'):'')+'</div>').join('')+'</div>':'<p>Nenhuma sessão concluída disponível para você.</p>')+actions(link('student','Voltar')));
+ chooseClassBindings();history.forEach((x,i)=>on('details-'+i,()=>work(async()=>{detail=await fb.ownDetails(x.classId,x.id);if(!detail.length){detail=null;throw Error('Nenhum detalhe disponível.')}})));
 }
 function render(){
  const r=route();
@@ -228,7 +229,7 @@ async function onRoute(){
   if(['bank','activate'].includes(r)&&ctx.admin){await loadBank()}
   if(r==='history'&&ctx.admin){const out=await fb.listRuns(c);if(id===routeLoad)listing=out.sort((a,b)=>ts(b.completedAt)-ts(a.completedAt))}
   if(r.startsWith('report/')&&ctx.admin){const runId=decodeURIComponent(r.slice(7));if(!/^[a-zA-Z0-9_-]{1,150}$/.test(runId))throw Error('Relatório inválido.');const out=await fb.report(c,runId);if(id===routeLoad)report={...out,id:runId}}
-  if(r==='mine'&&!ctx.admin&&selectedClass()?.role!=='projector'&&selectedClass()?.role!=='monitor'){const out=await fb.history(c,'quiz');if(id===routeLoad)history=out.sort((a,b)=>ts(b.completedAt)-ts(a.completedAt))}
+  if(r==='mine'&&!ctx.admin){const groups=await Promise.all(ctx.classes.filter(x=>['student','historical'].includes(x.role)).map(async x=>(await fb.history(x.id,'quiz')).map(row=>({...row,classId:x.id}))));if(id===routeLoad)history=groups.flat().sort((a,b)=>ts(b.completedAt)-ts(a.completedAt))}
   if(id===routeLoad){render();refreshOwn();refreshCounts()}
  }catch(err){if(id===routeLoad)emitError(err)}
 }
@@ -236,7 +237,7 @@ let authVersion=0;
 fb.watchAuth(async user=>{
  const token=++authVersion;ctx=null;cid='';bank=[];editor=null;report=null;detail=null;history=[];listing=[];subscribe();routeLoad++;
  if(!user){msg('');render();return}
- try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');cid=ctx.classes.find(c=>c.id===requestedClass)?.id||ctx.classes.find(isActiveClass)?.id||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
+ try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');cid=ctx.activeClassId||((ctx.admin||ctx.classes.some(c=>c.role==='projector'))?ctx.classes.find(c=>c.id===requestedClass)?.id:'')||ctx.mainClassId||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
 });
 addEventListener('hashchange',onRoute);
 addEventListener('online',()=>{if(ctx)subscribe()});

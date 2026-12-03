@@ -3,7 +3,7 @@ import {doc,collection,getDocFromServer,getDocsFromServer,query,where,writeBatch
 import {activityInput,restrictedLink,validGrade,validId,voteSummary,shuffled} from './presentation-core.mjs';
 export {watchAuth,login,logout};
 function safe(x){if(!validId(x))throw Error('Identificador inválido.');return x;}
-function self(){const u=auth.currentUser;if(!u)throw Error('Entre com sua conta institucional.');return u;}
+function self(){const u=auth.currentUser;if(!u)throw Error('Entre com a conta Google autorizada.');return u;}
 const root=(c,...p)=>doc(db,'portalV2Classes',safe(c),...p);
 const base=(c,a,...p)=>root(c,'presentationActivities',safe(a),...p);
 const under=(c,a,...p)=>collection(db,'portalV2Classes',safe(c),'presentationActivities',safe(a),...p);

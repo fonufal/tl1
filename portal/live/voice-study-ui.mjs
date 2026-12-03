@@ -71,7 +71,7 @@ async function sync(session){
 async function authChanged(user){
  reset();const version=epoch;
  signIn.hidden=!!user;signOut.hidden=!user;
- if(!user){say('Estudo local. Entre para consultar ou sincronizar sua conta institucional.');return}
+ if(!user){say('Estudo local. Entre para consultar ou sincronizar sua conta Google autorizada.');return}
  say('Verificando a autorização da conta.');
  try{
   const token=await user.getIdTokenResult();
@@ -93,7 +93,7 @@ opt.onclick=()=>{
  const session=active;if(!session||!live(session)||!session.authorized)return;
  try{
   const enabled=read(consent(session.uid))==='yes';
-  if(!enabled&&!confirm('Sincronizar as próximas autoavaliações com a conta institucional atual?'))return;
+  if(!enabled&&!confirm('Sincronizar as próximas autoavaliações com a conta Google autorizada atual?'))return;
   storage.setItem(consent(session.uid),enabled?'no':'yes');displayControls(session);
   say(enabled?'Próximas autoavaliações ficam somente no navegador. Registros já enfileirados ainda podem ser sincronizados.':'Sincronização habilitada para as próximas autoavaliações.');
  }catch{say('Não foi possível guardar esta preferência no navegador.')}
@@ -101,7 +101,7 @@ opt.onclick=()=>{
 importOld.onclick=()=>{
  const session=active;if(!session||!live(session)||!session.authorized)return;
  const owner=read(claim);if(owner&&owner!==session.uid)return;
- if(!confirm('Confirma que as autoavaliações antigas deste navegador são suas e deseja copiá-las para a conta institucional atual? Os originais e os totais locais serão preservados.'))return;
+ if(!confirm('Confirma que as autoavaliações antigas deste navegador são suas e deseja copiá-las para a conta Google autorizada atual? Os originais e os totais locais serão preservados.'))return;
  try{
   storage.setItem(claim,session.uid);
   for(const row of legacySessions(bridge.readLegacy(),units))session.pending.save(row);

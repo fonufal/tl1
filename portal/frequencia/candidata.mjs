@@ -24,15 +24,20 @@ function form(id,handler) {
   });
 }
 function selectClass(){
+  if(!self.admin)return '';
   return '<label for="turma">Turma</label><select id="turma">'+self.classes.map(c=>option(c.id,c.label??c.id)).join('')+'</select>';
 }
 function selector(){
   const s=document.querySelector('#turma'); if(s){ s.value=selected;s.onchange=()=>{selected=s.value;load();}; }
 }
 function showHistory(items) {
-  const x=totals(items);
+  const x=totals(items),archived=currentClass()?.role==='historical';
+  const links=self.classes.filter(c=>c.role==='historical'&&c.id!==selected).map(c=>'<li><a href="?arquivo='+encodeURIComponent(c.id)+'">'+courses(c)+'</a></li>').join('');
+  const archive=(archived&&self.activeClassId?'<p><a href="./candidata.html">Voltar à turma atual</a></p>':'')+(links?'<h2>Ofertas anteriores</h2><ul>'+links+'</ul>':'');
   page('FREQUÊNCIA',selectClass()+'<div class="freq-grid"><div><div class="freq-stats"><div><small>Presenças</small><b>'+x.present+'</b></div><div><small>Faltas</small><b>'+x.absent+'</b></div><div><small>Frequência</small><b>'+(x.defined?Math.round(100*x.present/x.defined)+'%':'—')+'</b></div></div><p class="freq-note">Tempos definidos: '+x.defined+' · Pendentes: '+x.pending+'. O SIGAA continua sendo o registro oficial.</p><p>Chamadas por QR indisponíveis nesta homologação. Informe somente o necessário para conferir uma etapa.</p><form id="review-form" class="call-state"><h2>Solicitar conferência</h2><label for="review-date">Data do encontro</label><input id="review-date" name="date" type="date" required><label for="review-phase">Tempos</label><select id="review-phase" name="phase">'+PHASES.map(p=>option(p,TIMES[p])).join('')+'</select><label for="review-reason">Motivo (sem dados sensíveis)</label><textarea id="review-reason" name="reason" maxlength="500" required></textarea><div class="freq-actions"><button class="primary" type="submit">Enviar solicitação</button></div><p id="feedback" role="status"></p></form></div><div><h2>Meu histórico</h2><ul>'+items.sort((a,b)=>String(b.date).localeCompare(String(a.date))).map(i=>'<li>'+escape(date(i.date))+' · '+escape(TIMES[i.phase])+' · '+escape(LABELS[i.state])+(i.origin==='admin'?' (administrativo)':'')+'</li>').join('')+'</ul>'+(items.length?'':'<p>Nenhum registro confirmado para esta turma.</p>')+'</div></div>');
   selector();
+  if(archive)stage.querySelector('.freq-page').insertAdjacentHTML('beforeend',archive);
+  if(archived)document.querySelector('#review-form')?.remove();
   const id=selected,ticket=epoch;
   form('review-form',async d=>{
     const created=await requestReview(id,{date:d.get('date'),phase:d.get('phase'),reason:d.get('reason')});
@@ -116,12 +121,16 @@ async function load(message=''){
 }
 watchAuth(async user=>{
   const ticket=++epoch;self=null;selected='';exit.hidden=!user;
-  if(!user){page('FREQUÊNCIA','<p>Acesso institucional à frequência em homologação. Os QR Codes ainda não registram presença.</p><button id="entrar" class="primary" type="button">Entrar com Google ↗</button><p id="feedback" role="status"></p>');document.querySelector('#entrar').onclick=async()=>{try{await login();}catch(err){if(ticket===epoch)report('Não foi possível entrar com Google.');}};return;}
+  if(!user){page('FREQUÊNCIA','<p>Acesso à frequência em homologação. Os QR Codes ainda não registram presença.</p><button id="entrar" class="primary" type="button">Entrar com Google ↗</button><p id="feedback" role="status"></p>');document.querySelector('#entrar').onclick=async()=>{try{await login();}catch(err){if(ticket===epoch)report('Não foi possível entrar com Google.');}};return;}
   page('FREQUÊNCIA','<p role="status">Verificando autorização no servidor…</p>');
   try {
     const ctx=await context();if(ticket!==epoch)return;
     if(!ctx.classes.length)throw Error('Nenhuma turma autorizada.');
-    self=ctx;selected=ctx.classes[0].id;await load();
+    const requested=new URLSearchParams(location.search).get('arquivo');
+    self=ctx;selected=ctx.classes.find(x=>x.id===requested&&x.role==='historical')?.id||ctx.activeClassId||ctx.mainClassId||ctx.classes[0].id;
+    const chosen=ctx.classes.find(x=>x.id===selected);
+    if(!ctx.admin&&!['student','historical'].includes(chosen?.role))throw Error('A frequência não está disponível para esta conta.');
+    await load();
   }catch(err){if(ticket===epoch)page('FREQUÊNCIA','<p role="status">'+escape(err.message)+'</p>');}
 });
 exit.onclick=async()=>{++epoch;stage.replaceChildren();await logout();};

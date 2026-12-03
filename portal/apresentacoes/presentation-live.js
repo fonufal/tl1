@@ -42,7 +42,7 @@ function csv(rows,name){
  const a=document.createElement('a');a.href=address;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(address),500);
 }
 const classes=()=>ctx?.classes??[];
-const student=c=>classes().some(x=>x.id===c&&(!x.role||x.role==='student'));
+const student=c=>ctx?.activeClassId===c&&classes().some(x=>x.id===c&&x.role==='student');
 const historyAccess=c=>classes().some(x=>x.id===c&&(!x.role||['student','historical'].includes(x.role)));
 const scope=(c,a)=>ctx?.admin||ctx?.roles?.[c]?.activityIds?.includes(a);
 const projection=c=>ctx?.admin||classes().some(x=>x.id===c&&x.role==='projector')||ctx?.roles?.[c]?.projector===true;
@@ -82,9 +82,9 @@ async function render(){
   if(view==='control'&&ctx.admin)return liveView(version,view,c,a);
   if(view==='project'&&projection(c))return liveView(version,view,c);
   if(view==='rate'&&!c){
-   const all=classList().filter(x=>student(x.id));
-   if(all.length===1)return liveView(version,view,all[0].id);
-   set(heading('AVALIAÇÃO')+index(all.map(x=>'<div><strong>'+esc(classLabel(x.id))+'</strong>'+link(id('rate',x.id),'Abrir avaliação')+'</div>')));
+   const c=ctx?.activeClassId;
+   if(c&&student(c))return liveView(version,view,c);
+   blocked('Não há turma ativa associada a esta conta.');
    return;
   }
   if(view==='rate'&&student(c))return liveView(version,view,c);
@@ -256,7 +256,7 @@ svc.watchAuth(async user=>{
  const run=++epoch;
  ctx=null;navSet();if(unsub){unsub();unsub=null;} serverClock=null;
  document.querySelector('#identity').replaceChildren();logout.hidden=!user;
- if(!user){blocked('Use sua conta institucional para acessar as atividades.',true);return;}
+ if(!user){blocked('Use a conta Google autorizada para sua turma.',true);return;}
  set(heading('APRESENTAÇÕES')+'<p>Verificando autorização no servidor…</p>');
  try{
   const fetched=await svc.presentationContext();

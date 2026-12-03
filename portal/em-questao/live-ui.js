@@ -26,7 +26,13 @@ function show(html,mode=''){
  stage.innerHTML='<section class="eq-page '+mode+'">'+html+'</section>';
 }
 function emitError(err){console.warn('Operação Em questão não confirmada.',err?.code||'application');msg(err?.code==='permission-denied'?'Operação não autorizada ou prazo encerrado.':err?.code==='unavailable'?'Não foi possível confirmar com o servidor. Tente novamente quando estiver on-line.':err?.message||'Operação não confirmada.')}
-async function work(fn){if(waiting)return;waiting=true;msg('');stage.setAttribute('aria-busy','true');try{await fn()}catch(err){emitError(err)}finally{waiting=false;stage.removeAttribute('aria-busy');render()}}
+let workGeneration=0,signingOut=false;
+async function work(fn){
+ if(waiting)return;
+ const generation=++workGeneration;waiting=true;msg('');stage.setAttribute('aria-busy','true');
+ try{await fn()}catch(err){if(generation===workGeneration)emitError(err)}
+ finally{if(generation===workGeneration){waiting=false;stage.removeAttribute('aria-busy');render()}}
+}
 function subscribe(){
  sub?.();sub=null;scopeVersion++;ownVersion++;ownKey='';stageId='';live=null;synced=false;joined=false;stored=null;counts=null;lastAuto='';listening=false;
  if(!ctx||!cid||(!ctx.admin&&!canAnswer()&&!canProject())){render();return}
@@ -64,7 +70,7 @@ function classChooser(){
 }
 function chooseClassBindings(){document.querySelector('#class')?.addEventListener('change',ev=>{const c=ev.target.value;if(!ctx.classes.some(x=>x.id===c))return;cid=c;history=[];listing=[];report=null;detail=null;subscribe();onRoute()})}
 function landing(authenticated=false){
- show('<div class="eq-grid center"><div>'+head('TEORIA LINGUÍSTICA 1','EM QUESTÃO')+'<p class="lead">Atividade de compreensão, aplicação e discussão de teorias linguísticas, realizada em sala de aula. Compare conceitos e perspectivas teóricas, examine argumentos e interprete evidências.</p><p>As respostas são individuais. Não há classificação, prêmio por velocidade ou nota automática.</p></div><div class="eq-rule">'+(authenticated?classChooser()+'<h2>'+(synced?'Nenhuma atividade em andamento':listening?'Aguardando confirmação do servidor':'Sem conexão confirmada')+'</h2><p>Quando o professor iniciar uma sessão para sua turma, esta página será atualizada.</p>'+actions(link('mine','Meus resultados')):'<h2>Entre com sua conta Google autorizada</h2>'+actions(button('signin','Entrar com Google ↗',true,waiting)))+'</div></div>');
+ show('<div class="eq-grid center"><div>'+head('TEORIA LINGUÍSTICA 1','EM QUESTÃO')+'<p class="lead">Atividade de compreensão, aplicação e discussão de teorias linguísticas, realizada em sala de aula. Compare conceitos e perspectivas teóricas, examine argumentos e interprete evidências.</p><p>As respostas são individuais. Não há classificação, prêmio por velocidade ou nota automática.</p></div><div class="eq-rule">'+(authenticated?classChooser()+'<h2>'+(synced?'Nenhuma atividade em andamento':listening?'Aguardando confirmação do servidor':'Sem conexão confirmada')+'</h2><p>Quando o professor iniciar uma sessão para sua turma, esta página será atualizada.</p>'+actions(link('mine','Meus resultados')):'<h2>Entre com sua conta Google autorizada</h2>'+actions(button('signin','Entrar com Google ↗',true,waiting||signingOut)))+'</div></div>');
  on('signin',()=>work(fb.login));chooseClassBindings();
 }
 const phaseLine=v=>'<p class="meta">'+e(TYPES[v.type]||'Atividade')+' · '+(v.index+1)+' / '+e(v.total)+'</p>';
@@ -201,13 +207,19 @@ function mine(){
   show(head('ÁREA DO ESTUDANTE','MEUS RESULTADOS')+detail.map(x=>'<details class="eq-detail"><summary>'+e(x.prompt)+'</summary><p>'+(x.choice===null?'Sem resposta confirmada.':'Sua resposta: '+ABC[x.choice]+' · '+e(x.options[x.choice]))+'</p>'+(x.correct==null?'':'<p>Resposta esperada: '+ABC[x.correct]+' · '+e(x.options[x.correct])+'</p><p>'+e(x.explanation)+'</p><small>'+e(x.source)+'</small>')+'</details>').join('')+actions(button('back-mine','Voltar')));on('back-mine',()=>{detail=null;render()});return;
  }
  show(head('ÁREA DO ESTUDANTE','MEUS RESULTADOS')+classChooser()+(history.length?'<div class="eq-list">'+history.map((x,i)=>'<div><div><strong>'+e(x.title)+'</strong><p>'+e(x.summary?.sent)+' / '+e(x.summary?.steps)+' respostas confirmadas.</p><p>'+e(x.summary?.correct)+' / '+e(x.summary?.evaluated)+' respostas esperadas entre as etapas avaliáveis.</p><small>'+(x.detailsReleased?'Detalhes disponíveis.':'Detalhes aguardando liberação docente.')+'</small></div>'+(x.detailsReleased?button('details-'+i,'Abrir detalhes'):'')+'</div>').join('')+'</div>':'<p>Nenhuma sessão concluída disponível para você.</p>')+actions(link('student','Voltar')));
- chooseClassBindings();history.forEach((x,i)=>on('details-'+i,()=>work(async()=>{detail=await fb.ownDetails(x.classId,x.id);if(!detail.length){detail=null;throw Error('Nenhum detalhe disponível.')}})));
+ chooseClassBindings();history.forEach((x,i)=>on('details-'+i,()=>work(async()=>{
+  const authToken=authVersion,routeToken=routeLoad,uid=ctx?.uid;
+  const result=await fb.ownDetails(x.classId,x.id);
+  if(authToken!==authVersion||routeToken!==routeLoad||ctx?.uid!==uid||route()!=='mine')return;
+  if(!result.length)throw Error('Nenhum detalhe disponível.');
+  detail=result;
+ })));
 }
 function render(){
  const r=route();
  if(r==='builder'&&editor&&document.forms.metadata)preserveEditor();
  nav.innerHTML=ctx?([['student','Estudante'],['mine','Meus resultados'],...(ctx.admin?[['admin','Professor']]:[]),...(canProject()?[['project','Projeção']]:[])].map(([n,l])=>'<a href="#'+n+'"'+(r===n?' aria-current="page"':'')+'>'+l+'</a>').join('')+'<button type="button" class="secondary" id="logout">Sair</button>'):'';
- on('logout',()=>work(fb.logout));
+ on('logout',async()=>{if(signingOut)return;signingOut=true;resetPrivateState();msg('Encerrando a sessão…');try{await fb.logout()}catch{msg('Não foi possível confirmar a saída. Entre novamente para usar o portal.')}finally{signingOut=false;render()}});
  if(!ctx){landing();return}
  if(r==='project'){
   if(!canProject()){show(head('EM QUESTÃO','ACESSO RESTRITO')+'<p>A projeção exige autorização para a turma.</p>');return}
@@ -234,8 +246,13 @@ async function onRoute(){
  }catch(err){if(id===routeLoad)emitError(err)}
 }
 let authVersion=0;
+function resetPrivateState(){
+ const token=++authVersion;routeLoad++;workGeneration++;waiting=false;stage.removeAttribute('aria-busy');
+ ctx=null;cid='';bank=[];editor=null;report=null;detail=null;history=[];listing=[];subscribe();
+ return token;
+}
 fb.watchAuth(async user=>{
- const token=++authVersion;ctx=null;cid='';bank=[];editor=null;report=null;detail=null;history=[];listing=[];subscribe();routeLoad++;
+ const token=resetPrivateState();
  if(!user){msg('');render();return}
  try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');cid=ctx.activeClassId||((ctx.admin||ctx.classes.some(c=>c.role==='projector'))?ctx.classes.find(c=>c.id===requestedClass)?.id:'')||ctx.mainClassId||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
 });

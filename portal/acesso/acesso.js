@@ -50,6 +50,7 @@ function visibleModule(key,m,cls,teacher=false){
   if(key==='voz'&&(!teacher||current.admin))return link(m.label+' (estudo local)','../../voz-alta.html');
   return null;
  }
+ if(key==='frequencia'&&!current.admin&&['monitor','projector'].includes(cls.role))return null;
  if(teacher&&!current.admin&&!(cls.role==='monitor'&&cls.scopes.includes(m.scope))&&!(cls.canProject&&['apresentacoes','questao'].includes(key)))return null;
  if(!teacher&&cls.role==='projector'&&!['apresentacoes','questao'].includes(key))return null;
  if(!teacher&&cls.role==='monitor'&&!cls.scopes.includes(m.scope))return null;

@@ -3,7 +3,7 @@ import {initializeApp,getApps,getApp} from 'https://www.gstatic.com/firebasejs/1
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,setDoc,updateDoc,runTransaction,writeBatch,serverTimestamp,onSnapshot,Timestamp,query,orderBy,limit} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {FIREBASE_CONFIG} from '../../apresentacoes/firebase-config.js';
-import {parseRoster,previewRoster,normalizeEmail,classifyRosterRow} from './roster.mjs';
+import {parseRoster,previewRoster,normalizeEmail,classifyRosterRow,ROSTER_INPUT_LIMIT,commitRosterChunks} from './roster.mjs';
 import {validateActivity,publicQuestion,aggregate,summarizeOwn} from './core.mjs';
 const app=getApps().length?getApp():initializeApp(FIREBASE_CONFIG);
 export const auth=getAuth(app),db=getFirestore(app);
@@ -27,6 +27,12 @@ export async function context(){
  const admin=adminSnap.data()?.active===true;
  if(!cfg.exists()||cfg.data().enabled!==true)throw Error('O acesso ao portal ainda não está disponível.');
  const config=cfg.data(),ids=config.classIds,term=config.activeTerm;
+ const pilotPath=typeof location!=='undefined'&&location.pathname.includes('/_piloto-tl1/');
+ if(pilotPath&&config.pilotOnly!==true)throw Error('Este endereço só funciona durante o piloto.');
+ if(config.pilotOnly===true&&!admin&&(
+    !validKey(term)||!/^piloto-[a-z0-9-]+$/.test(term)||!Array.isArray(ids)||ids.length!==2
+    ||ids.some(id=>typeof id!=='string'||!/^piloto-[a-z0-9-]+$/.test(id))
+    ||(config.pilotUntil?.toMillis?.()??0)<=Date.now()))throw noAccess();
  if(!Array.isArray(ids)||ids.length>30||ids.some(id=>!validKey(id))||new Set(ids).size!==ids.length)throw Error('Configuração de turmas inválida.');
  const classes=[];
  if(admin){
@@ -190,7 +196,7 @@ async function getRosterChanges(read,term,peers,classId,rows){
 }
 export async function inspectRoster(classId,raw){
  const {selected,peers}=await rosterClassContext(classId,true),parsed=previewRoster(raw);
- if(parsed.rows.length>25)return {total:parsed.total,newCount:0,indexCount:0,unchanged:0,tooLarge:true,invalid:parsed.invalid,duplicates:parsed.duplicates,conflicts:parsed.conflicts};
+ if(parsed.rows.length>ROSTER_INPUT_LIMIT)return {total:parsed.total,newCount:0,indexCount:0,unchanged:0,tooLarge:true,invalid:parsed.invalid,duplicates:parsed.duplicates,conflicts:parsed.conflicts};
  const results=await getRosterChanges(getDocFromServer,selected.term,peers,classId,parsed.rows);
  return {total:parsed.total,newCount:results.filter(r=>r.state==='add').length,indexCount:results.filter(r=>r.state==='index').length,unchanged:results.filter(r=>r.state==='same').length,invalid:parsed.invalid,duplicates:parsed.duplicates,conflicts:[...parsed.conflicts,...results.filter(r=>r.state==='conflict').map(r=>({line:r.row.line,reason:r.reason,classIds:r.classIds??[]}))],tooLarge:false};
 }
@@ -200,15 +206,18 @@ function audit(tx,term,by,email,action,from,to){
 }
 export async function addRoster(classId,raw){
  const {ctx,selected}=await rosterClassContext(classId,true),rows=parseRoster(raw);
- if(rows.length>25)throw Error('Divida a lista em lotes de até 25 e-mails únicos.');
+ if(rows.length>ROSTER_INPUT_LIMIT)throw Error('Divida a lista em lotes de até '+ROSTER_INPUT_LIMIT+' e-mails únicos.');
  const term=selected.term;
- const outcome=await runTransaction(db,async tx=>{
+ const preflight=await getRosterChanges(getDocFromServer,term,ctx.classes.filter(c=>c.term===term&&activeClass(c)).map(c=>c.id),classId,rows);
+ if(preflight.some(r=>r.state==='conflict'))throw Error('A lista mudou ou contém conflito. Nada foi gravado; confira novamente.');
+ return commitRosterChunks(rows,chunk=>runTransaction(db,async tx=>{
+  if(auth.currentUser?.uid!==ctx.uid)throw Error('A conta mudou. Entre novamente para conferir a lista.');
   const [actual,cfg]=await Promise.all([tx.get(cls(classId)),tx.get(doc(db,'portalV2Config','current'))]);
   if(!actual.exists()||!activeClass(actual.data())||actual.data().term!==term||cfg.data()?.activeTerm!==term)throw Error('Turma indisponível.');
   if(JSON.stringify(cfg.data().classIds)!==JSON.stringify(ctx.config.classIds))throw Error('Turmas alteradas; confira a lista novamente.');
   const ids=await lockedPeers(tx,ctx,term);
-  const results=await getRosterChanges(ref=>tx.get(ref),term,ids,classId,rows);
-  if(results.some(r=>r.state==='conflict'))throw Error('A lista mudou ou contém conflito. Nada foi gravado; confira novamente.');
+  const results=await getRosterChanges(ref=>tx.get(ref),term,ids,classId,chunk);
+  if(results.some(r=>r.state==='conflict'))throw Error('A lista mudou ou contém conflito. Este lote não foi gravado; confira novamente.');
   for(const {row,state} of results){
    if(state==='same')continue;
    const ref=cls(classId,'eligibleEmails',row.email);
@@ -217,8 +226,7 @@ export async function addRoster(classId,raw){
    audit(tx,term,ctx.uid,row.email,state==='index'?'index':'add',null,classId);
   }
   return {added:results.filter(r=>r.state==='add').length,indexed:results.filter(r=>r.state==='index').length,unchanged:results.filter(r=>r.state==='same').length};
- });
- return outcome;
+ }));
 }
 export async function listRoster(classId){
  const {ctx,selected,peers}=await rosterClassContext(classId);

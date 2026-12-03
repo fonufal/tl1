@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseRoster,previewRoster,normalizeEmail,classifyRosterRow} from '../roster.mjs';
+import {parseRoster,previewRoster,normalizeEmail,classifyRosterRow,commitRosterChunks,ROSTER_INPUT_LIMIT,ROSTER_TRANSACTION_ROWS} from '../roster.mjs';
 
 test('listas autorizadas aceitam Google externo sem exigir nome, matrícula ou domínio UFAL',()=>{
  const json=JSON.stringify([{email:' Ficticio.Mais+Alias@EXAMPLE.test '}]);
@@ -35,4 +35,16 @@ test('metadados divergentes não alteram o cadastro em lote e omissão não os a
  const existing=new Map([['a',{active:true,name:'Nome existente',registration:'001'}]]);
  assert.equal(classifyRosterRow({name:'',registration:''},'a',{classId:'a',active:true},existing).state,'same');
  assert.equal(classifyRosterRow({name:'Outro',registration:'001'},'a',{classId:'a',active:true},existing).state,'conflict');
+});
+
+test('lista de 25 e-mails é dividida para não exceder avaliação das regras',async()=>{
+ const rows=parseRoster(Array.from({length:ROSTER_INPUT_LIMIT},(_,i)=>'teste'+i+'@example.test').join('\n'));
+ const received=[];
+ const out=await commitRosterChunks(rows,async chunk=>{assert.ok(chunk.length<=ROSTER_TRANSACTION_ROWS);received.push(...chunk);return {added:chunk.length,indexed:0,unchanged:0}});
+ assert.deepEqual(received,rows);assert.deepEqual(out,{added:25,indexed:0,unchanged:0});
+});
+test('interrupção após lote confirmado informa progresso e não tenta outros lotes',async()=>{
+ const rows=[1,2,3,4,5].map(i=>({email:'teste'+i+'@example.test'}));let calls=0;
+ await assert.rejects(commitRosterChunks(rows,async chunk=>{calls++;if(calls>1)throw Error('A lista mudou');return {added:1,indexed:0,unchanged:1}}),e=>e.progress?.added===1&&e.progress?.unchanged===1&&/Confira a mesma lista/.test(e.message));
+ assert.equal(calls,2);
 });

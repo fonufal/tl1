@@ -5,3 +5,9 @@
 .notice p,.home-notice p{white-space:pre-wrap;overflow-wrap:anywhere}
 #portal-status:empty,#notice-status:empty{display:none}
 .preview-actions{flex-wrap:wrap}
+#roster-form{display:grid;gap:.55rem;max-width:44rem;margin-block:.9rem}
+#roster-form fieldset{display:grid;gap:.35rem;margin-block:.35rem}
+#roster-form :is(input:not([type=checkbox]),textarea,select){width:100%;max-width:100%;font:inherit;color:inherit;padding:.35rem}
+#roster-form label{font-weight:650}
+#roster-status{min-height:1.5em;overflow-wrap:anywhere}
+#login-note{min-height:1.5em}

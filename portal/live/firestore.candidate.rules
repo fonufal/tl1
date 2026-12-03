@@ -418,11 +418,23 @@ service cloud.firestore {
     function portalConfigData() {
       return get(/databases/$(database)/documents/portalV2Config/current).data;
     }
+    function portalConfigEnabled(c) {
+      return c.enabled == true
+        && (c.get('pilotOnly', false) == false || (c.get('pilotOnly', false) == true
+          && c.get('pilotUntil', null) is timestamp && request.time < c.pilotUntil
+          && c.get('activeTerm', '') is string && c.get('activeTerm','').matches('^piloto-[a-z0-9-]+$')
+          && c.get('classIds', []) is list && c.classIds.size() == 2));
+    }
+    function portalScopeAllows(c, classId) {
+      return c.get('pilotOnly', false) == false || (c.get('pilotOnly', false) == true
+        && c.get('classIds', []) is list && classId in c.classIds
+        && classId.matches('^piloto-[a-z0-9-]+$'));
+    }
     function portalAssignedTo(classId) {
       let config = portalConfigData();
       let c = portalClassRecord(classId);
       let term = config.get('activeTerm', '');
-      return config.enabled == true && term is string && term != ''
+      return portalConfigEnabled(config) && portalScopeAllows(config, classId) && term is string && term != ''
         && c.term == term && c.get('status', 'active') == 'active'
         && portalAssignmentMatches(term, classId);
     }
@@ -460,22 +472,25 @@ service cloud.firestore {
     }
     function portalMonitor(classId, scope) {
       return googleUser() && request.auth.token.email is string
+        && portalScopeAllows(portalConfigData(), classId)
         && portalStaff(classId).active == true && portalStaff(classId).email == portalEmail()
         && portalStaff(classId).role == 'monitor' && scope in portalStaff(classId).scopes;
     }
     function portalProjector(classId) {
       return googleUser() && request.auth.token.email is string
+        && portalScopeAllows(portalConfigData(), classId)
         && portalStaff(classId).active == true && portalStaff(classId).email == portalEmail()
         && portalStaff(classId).role == 'projector';
     }
     function portalHistorical(classId) {
       return googleUser() && request.auth.token.email is string
+        && portalScopeAllows(portalConfigData(), classId)
         && portalClassRecord(classId).get('status','active') == 'archived'
         && get(portalMembership(classId, request.auth.uid)).data.email == portalEmail()
         && get(portalMembership(classId, request.auth.uid)).data.get('historicalAccess', false) == true;
     }
     function portalEnabled() {
-      return portalConfigData().enabled == true;
+      return portalConfigEnabled(portalConfigData());
     }
     function portalQuizEnabled() {
       return portalEnabled() && get(/databases/$(database)/documents/portalV2Config/current).data.get('quizEnabled', false) == true;
@@ -638,7 +653,7 @@ service cloud.firestore {
       // admin write allowance and retain reads. Preserve all other historical paths unchanged.
       function attEnabled() {
         let s = get(/databases/$(database)/documents/portalV2Config/current);
-        return s.data.enabled == true && s.data.attendanceCandidate == true;
+        return portalConfigEnabled(s.data) && s.data.attendanceCandidate == true;
       }
       function attLocationPath(id) {
         return /databases/$(database)/documents/portalV2Classes/$(classId)/locations/$(id);
@@ -752,7 +767,7 @@ service cloud.firestore {
     // This is a module fragment, not a deployable ruleset. Keep the feature disabled until emulator QA.
     function presentationsEnabled() {
       let cfg = get(/databases/$(database)/documents/portalV2Config/current).data;
-      return cfg.enabled == true && cfg.presentationsEnabled == true;
+      return portalConfigEnabled(cfg) && cfg.presentationsEnabled == true;
     }
     function pActivity(c, a) {
       return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a);

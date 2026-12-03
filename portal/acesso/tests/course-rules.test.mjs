@@ -68,9 +68,28 @@ try{
  await assertFails(publicationBatch([['c2',v]]));
  await assertSucceeds(publicationBatch([['c1',v]]));
  await assertFails(publicationBatch([['c1',published('TODAS',{revision:3})]]));
+ const replacement='fixture_pdf_0987654321', classBPdf='fixture_pdf_ZYXWVUTSRQ';
+ // The same lesson reference has different approved content and a different Drive ID in B.
+ await assertSucceeds(draftBatch('c2',{description:'Turma B: conteudo diferente.',pdfId:classBPdf}));
+ const bCopy=published('c2',{revision:2,description:'Turma B: conteudo diferente.',pdfId:classBPdf});
+ await assertSucceeds(publicationBatch([['c2',bCopy]]));
+ // Saving a new PDF changes only the private draft until an explicit publish.
+ await assertSucceeds(draftBatch('c1',{revision:2,description:'Turma A: artigo atualizado.',pdfId:replacement}));
+ assert.equal((await getDocFromServer(lesson(a,'c1'))).data().pdfId,fields.pdfId);
+ await assertFails(publicationBatch([['c1',published('c1',{revision:3,draftRevision:2,pdfId:replacement,description:'Turma A: artigo atualizado.',downloadVerified:false})]]));
+ const aV2=published('c1',{revision:3,draftRevision:2,pdfId:replacement,description:'Turma A: artigo atualizado.'});
+ await assertSucceeds(publicationBatch([['c1',aV2]]));
+ const views=await Promise.all([getDocFromServer(lesson(a,'c1')),getDocFromServer(lesson(b,'c2'))]);
+ assert.deepEqual(views.map(x=>x.data().pdfId),[replacement,classBPdf]);
+ assert.deepEqual(views.map(x=>x.data().description),['Turma A: artigo atualizado.','Turma B: conteudo diferente.']);
+ await assertFails(getDocFromServer(lesson(a,'c2')));
+ await assertFails(getDocFromServer(lesson(b,'c1')));
+ await assertFails(getDocFromServer(doc(lesson(a,'c1'),'versions','2')));
+ assert.equal((await getDocFromServer(doc(lesson(admin,'c1'),'versions','2'))).data().pdfId,fields.pdfId);
+ await assertFails(publicationBatch([['c1',published('TODAS',{revision:4})]]));
  const previous=await assertSucceeds(getDocFromServer(doc(lesson(admin,'c1'),'versions','1')));
  assert.equal(previous.data().sourceScope,'TODAS');
- assert.equal((await getDocFromServer(lesson(b,'c2'))).data().description,fields.description);
+ assert.equal((await getDocFromServer(lesson(b,'c2'))).data().description,'Turma B: conteudo diferente.');
  await env.withSecurityRulesDisabled(ctx=>setDoc(cls(ctx.firestore(),'c1','eligibleEmails',email('a')),{active:false},{merge:true}));
  await assertFails(getDocFromServer(lesson(a,'c1')));
  console.log('Curso e leituras: autorização, rascunhos, prazo, ACL declarada, variantes, histórico e revogação conferidos no emulador.');

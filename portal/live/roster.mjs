@@ -94,3 +94,21 @@ export function classifyRosterRow(row,classId,assignment,enrollments){
  if(!thisEnrollment)return {state:'add'};
  return assignment?.active===true?{state:'same'}:{state:'index'};
 }
+
+// Three rule-checked writes per new email. Keep two rows per transaction,
+// below the Firestore 20-call budget even if lookups are not cached (9 calls per row).
+export const ROSTER_INPUT_LIMIT=25;
+export const ROSTER_TRANSACTION_ROWS=2;
+export async function commitRosterChunks(rows,write) {
+ const done={added:0,indexed:0,unchanged:0};
+ for(let i=0;i<rows.length;i+=ROSTER_TRANSACTION_ROWS){
+  try {
+   const result=await write(rows.slice(i,i+ROSTER_TRANSACTION_ROWS));
+   for(const k of Object.keys(done))done[k]+=result[k];
+  } catch(error) {
+   if(i===0)throw error;
+   throw Object.assign(Error('Gravação interrompida. '+done.added+' novos, '+done.indexed+' regularizados e '+done.unchanged+' já registrados em lotes confirmados. Confira a mesma lista novamente antes de tentar concluir.'),{progress:done,cause:error});
+  }
+ }
+ return done;
+}

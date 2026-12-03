@@ -3,7 +3,23 @@ const trim=(s,n,label,required=false)=>{
  if(typeof s!=='string'||s.trim().length>n||(required&&!s.trim()))throw Error(label+' inválido.');
  return s.trim();
 };
-export const validTerm=t=>typeof t==='string'&&termRx.test(t);
+const pilotTermRx=/^piloto-([0-9]{4})([0-9]{2})([0-9]{2})$/;
+export function validPilotTerm(term){
+ const match=typeof term==='string'&&term.match(pilotTermRx);
+ if(!match)return false;
+ try{dateMillis(match.slice(1).join('-'));return /^2[0-9]{3}$/.test(match[1])}catch{return false}
+}
+export const validTerm=t=>typeof t==='string'&&(termRx.test(t)||validPilotTerm(t));
+export function courseTermAllowed(config,term){
+ if(config?.pilotOnly===true)return validPilotTerm(term)&&config.activeTerm===term;
+ return (config?.pilotOnly===undefined||config.pilotOnly===false)&&typeof term==='string'&&termRx.test(term);
+}
+export function courseClassAllowed(config,cls){
+ if(!cls||!validId(cls.id)||!courseTermAllowed(config,cls.term))return false;
+ if(config?.pilotOnly!==true)return !cls.id.startsWith('piloto-');
+ return Array.isArray(config.classIds)&&config.classIds.includes(cls.id)&&
+  (cls.id===cls.term+'-a'||cls.id===cls.term+'-b');
+}
 export const validId=id=>typeof id==='string'&&idRx.test(id);
 export function dateMillis(date,time='00:00'){
  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw Error('Informe uma data e um horário válidos.');
@@ -61,7 +77,7 @@ export function selectTargets(profile,draft,ids){
  const found=Array.isArray(ids)?[...new Set(ids)]:[];
  if(!found.length||found.length>2||found.some(id=>!validId(id)||id==='TODAS'))throw Error('Escolha uma ou duas turmas desta oferta.');
  if(draft.scope!=='TODAS'&&(found.length!==1||found[0]!==draft.scope))throw Error('Uma variante só pode ser publicada em sua turma.');
- if(found.some(id=>!profile.classes.some(c=>c.id===id&&c.term===draft.term&&(c.status??'active')==='active')))throw Error('Há uma turma fora desta oferta ativa.');
+ if(found.some(id=>!profile.classes.some(c=>c.id===id&&c.term===draft.term&&courseClassAllowed(profile.config,c)&&(c.status??'active')==='active')))throw Error('Há uma turma fora desta oferta ativa.');
  return found;
 }
 export function chronologically(records){

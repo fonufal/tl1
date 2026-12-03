@@ -57,3 +57,9 @@ Aprovada simplificação do login: lista de e-mails por turma (individual/lote/C
 - Reabertura da aba de regras: a impressão digital ativa continuava idêntica à cópia privada, depois dos testes. O console oferece o simulador de regras antes da publicação; nenhum rascunho foi alterado no console, nenhuma versão foi publicada, nenhuma configuração foi ativada e nenhum QR foi alterado.
 
 - No Chrome já autenticado, a candidata reconciliada foi conferida antes e depois de inserida no editor por SHA-256. O simulador do console recusou as duas leituras sem autenticação, em identificadores fictícios V1 e V2. A tela indicava alterações não publicadas. Nenhum documento de produção foi aberto, nenhum QR ou parâmetro foi alterado.
+
+### 02/12/2026, 21h19 (Maceió) — regras ativas, portal novo desativado
+
+A versão reconciliada foi publicada uma única vez no Firestore padrão do projeto existente. Após recarregar a página de regras em outra aba, a versão apareceu marcada como ativa; a impressão digital SHA-256 coincidiu integralmente com o arquivo reconciliado verificado no Drive. Evidência confirmada em 03/12 às 00h20 UTC. A versão conserva a íntegra das regras V1 ativas; acrescenta V2, que continua desativado sem configuração. Nenhum documento foi criado ou alterado, nenhuma funcionalidade foi liberada, e as interfaces, o GitHub Pages, o SIGAA e os QR vigentes não foram alterados. A cópia privada das regras anteriores permanece verificada para retorno.
+
+Próximas etapas: incorporar a simplificação do login e a publicação dos slides finais por turma previstas no roteiro atualizado; validar permissões e regressões com a nova candidata antes de qualquer ativação, e homologar o piloto com contas e aparelhos reais. Esta publicação é uma etapa técnica, não a homologação do portal.

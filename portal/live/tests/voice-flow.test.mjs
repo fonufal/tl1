@@ -28,9 +28,10 @@ test('approved flow remains usable without recording support and scopes the loca
  const win={TL1_CONCEPTS:[c],TL1_UNITS:[{id:'u1',title:'Unidade'}],TL1_READINGS:{signo:{blocks:[{p:'Síntese de teste',source:'Fonte',t:60}]}},scrollTo(){},addEventListener(){},dispatchEvent(e){win.captured=e.detail}};
  const data=new Map([['tl1-study-v1',JSON.stringify({sessions:3,ratings:{signo:'rever'},units:{u1:3},recent:[]})]]);
  let timer;
- vm.runInNewContext(app,{document:doc,window:win,navigator:{},location:{hash:'#estudo'},
+ const launch=pathname=>vm.runInNewContext(app,{document:doc,window:win,navigator:{},location:{hash:'#estudo',pathname},
   localStorage:{getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)},
   CustomEvent:class{constructor(_,options){this.detail=options.detail}},setTimeout(){},setInterval(fn){timer=fn;return 1},clearInterval(){timer=null}});
+ launch('/tl1/voz-alta-preview.html');
  const tick=()=>{for(let i=0;i<60;i++)timer?.()};
  assert.equal(els['read-stage'].hidden,true);
  assert.match(els['study-stats'].innerHTML,/3<\/strong>/);
@@ -54,4 +55,16 @@ test('approved flow remains usable without recording support and scopes the loca
  win.TL1VoiceStudy.useAccount(null);
  assert.equal(win.TL1VoiceStudy.readLegacy().ratings.signo,'rever');
  assert.match(els['study-stats'].innerHTML,/3<\/strong>/);
+ const before=new Map(data);
+ launch('/tl1/_piloto-tl1/voz-alta-preview.html');
+ assert.equal(win.TL1VoiceStudy.namespace,'pilot');
+ assert.equal(Object.keys(win.TL1VoiceStudy.readLegacy().ratings).length,0);
+ assert.match(els['study-stats'].innerHTML,/0<\/strong>/);
+ win.TL1VoiceStudy.useAccount('tested-A');
+ rating.onclick();
+ assert.ok(data.has('tl1-pilot:tl1-study-v1:tested-A'));
+ for(const [key,value] of before)assert.equal(data.get(key),value,key);
+ launch('/tl1/voz-alta-preview.html');
+ assert.equal(win.TL1VoiceStudy.namespace,'production');
+ assert.equal(win.TL1VoiceStudy.readLegacy().ratings.signo,'rever');
 });

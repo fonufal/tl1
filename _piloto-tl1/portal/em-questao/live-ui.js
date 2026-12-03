@@ -1,0 +1,271 @@
+import * as fb from './live-store.js';
+import {ABC,CONF,TYPES,escapeHtml as e,validatePackage,moveStep,csv} from './model.mjs';
+const stage=document.querySelector('#stage'),nav=document.querySelector('#live-nav'),status=document.querySelector('#live-status');
+let ctx=null, cid='', live=null, synced=false, sub, scopeVersion=0, ownVersion=0, ownKey='', joined=false, stored=null, selected=null, confidence='', waiting=false, lastAuto='', listening=false, bank=[], listing=[], editor=null, stageId='', history=[], detail=null, report=null, counts=null, refreshId=0;
+const empty=()=>({version:1,title:'',unit:'',source:'',questions:[],steps:[]});
+const route=()=>location.hash.slice(1)||'student';
+const setRoute=x=>{if(route()===x)onRoute();else location.hash=x};
+const title=s=>'<h1'+(s.length>10?' class="long"':'')+'><span class="cut" data-word="'+e(s)+'">'+e(s)+'</span></h1>';
+const head=(role,t)=>'<p class="meta">'+e(role)+'</p>'+title(t);
+const msg=t=>status.textContent=t||'';
+const button=(id,s,primary=false,disabled=false)=>'<button type="button" id="'+id+'" class="'+(primary?'primary':'secondary')+'"'+(disabled?' disabled':'')+'>'+e(s)+'</button>';
+const link=(hash,s)=>'<a class="secondary" href="#'+hash+'">'+e(s)+'</a>';
+const on=(id,fn)=>document.getElementById(id)?.addEventListener('click',fn);
+const escOptions=(list,value)=>list.map(([k,v])=>'<option value="'+e(k)+'"'+(k===value?' selected':'')+'>'+e(v)+'</option>').join('');
+const actions=(...x)=>'<div class="eq-actions">'+x.join('')+'</div>';
+const selectedClass=()=>ctx?.classes.find(x=>x.id===cid);
+const isActiveClass=x=>x?.active!==false&&(!x?.status||x.status==='active');
+const canProject=()=>ctx?.admin||selectedClass()?.canProject===true||selectedClass()?.role==='projector';
+const canAnswer=()=>Boolean(ctx&&!ctx.admin&&ctx.activeClassId===cid&&selectedClass()?.role==='student');
+const ts=x=>x?.toMillis?.()??0;
+const nowMs=()=>Date.now();
+function remain(){return Math.max(0,Math.ceil((ts(live?.openedAt)+1000*(live?.seconds??0)-nowMs())/1000))}
+function show(html,mode=''){
+ const f=document.fullscreenElement;
+ if(f?.classList.contains('eq-project')&&mode==='eq-project'){f.innerHTML=html;return}
+ stage.innerHTML='<section class="eq-page '+mode+'">'+html+'</section>';
+}
+function emitError(err){console.warn('Operação Em questão não confirmada.',err?.code||'application');msg(err?.code==='permission-denied'?'Operação não autorizada ou prazo encerrado.':err?.code==='unavailable'?'Não foi possível confirmar com o servidor. Tente novamente quando estiver on-line.':err?.message||'Operação não confirmada.')}
+let workGeneration=0,signingOut=false;
+async function work(fn){
+ if(waiting)return;
+ const generation=++workGeneration;waiting=true;msg('');stage.setAttribute('aria-busy','true');
+ try{await fn()}catch(err){if(generation===workGeneration)emitError(err)}
+ finally{if(generation===workGeneration){waiting=false;stage.removeAttribute('aria-busy');render()}}
+}
+function subscribe(){
+ sub?.();sub=null;scopeVersion++;ownVersion++;ownKey='';stageId='';live=null;synced=false;joined=false;stored=null;counts=null;lastAuto='';listening=false;
+ if(!ctx||!cid||(!ctx.admin&&!canAnswer()&&!canProject())){render();return}
+ const token=scopeVersion;listening=true;
+ sub=fb.watchLive(cid,(value,cached)=>{
+  if(token!==scopeVersion)return;
+  synced=!cached;live=cached?null:value;
+  if(route()==='builder'&&editor)preserveEditor();
+  const k=(live?.runId??'')+'/'+(live?.stepId??'');
+  if(k!==stageId||cached){stageId=k;joined=false;stored=null;selected=null;confidence='';ownVersion++;ownKey=''}
+  render();refreshOwn();refreshCounts();
+ },err=>{if(token===scopeVersion){synced=false;live=null;listening=false;render();emitError(err)}});
+ render();
+}
+async function refreshOwn(){
+ if(!canAnswer()||!synced||!live?.runId||live.phase==='ended')return;
+ const key=live.runId+'/'+(live.stepId||'')+'/'+live.phase;
+ if(ownKey===key)return;ownKey=key;const token=++ownVersion,v=live, c=cid;
+ try{
+  const inRun=await fb.getJoined(c,v);
+  const answer=inRun&&v.stepId?await fb.ownAnswer(c,v):null;
+  if(token!==ownVersion)return;
+  joined=inRun;stored=answer;render();
+ }catch(err){if(token===ownVersion){ownKey='';emitError(err)}}
+}
+async function refreshCounts(){
+ if(route()!=='admin'||!ctx?.admin||!synced||!live?.runId||!['lobby','question'].includes(live.phase))return;
+ const id=++refreshId, v=live, c=cid;
+ try{const n=await fb.counts(c,v);if(id===refreshId&&cid===c&&live?.runId===v.runId&&live?.stepId===v.stepId){counts=n;const el=document.querySelector('#teacher-counts');if(el)el.textContent=n.answered+' respostas / '+n.participants+' participantes'}}catch(err){if(id===refreshId)counts=null}
+}
+function classChooser(){
+ if(!ctx?.admin&&selectedClass()?.role!=='projector')return '';
+ if((ctx?.classes.length??0)<2)return '';
+ return '<label class="eq-field"><span>Turma</span><select id="class">'+escOptions(ctx.classes.map(x=>[x.id,x.label||x.id]),cid)+'</select></label>';
+}
+function chooseClassBindings(){document.querySelector('#class')?.addEventListener('change',ev=>{const c=ev.target.value;if(!ctx.classes.some(x=>x.id===c))return;cid=c;history=[];listing=[];report=null;detail=null;subscribe();onRoute()})}
+function landing(authenticated=false){
+ show('<div class="eq-grid center"><div>'+head('TEORIA LINGUÍSTICA 1','EM QUESTÃO')+'<p class="lead">Atividade de compreensão, aplicação e discussão de teorias linguísticas, realizada em sala de aula. Compare conceitos e perspectivas teóricas, examine argumentos e interprete evidências.</p><p>As respostas são individuais. Não há classificação, prêmio por velocidade ou nota automática.</p></div><div class="eq-rule">'+(authenticated?classChooser()+'<h2>'+(synced?'Nenhuma atividade em andamento':listening?'Aguardando confirmação do servidor':'Sem conexão confirmada')+'</h2><p>Quando o professor iniciar uma sessão para sua turma, esta página será atualizada.</p>'+actions(link('mine','Meus resultados')):'<h2>Entre com sua conta Google autorizada</h2>'+actions(button('signin','Entrar com Google ↗',true,waiting||signingOut)))+'</div></div>');
+ on('signin',()=>work(fb.login));chooseClassBindings();
+}
+const phaseLine=v=>'<p class="meta">'+e(TYPES[v.type]||'Atividade')+' · '+(v.index+1)+' / '+e(v.total)+'</p>';
+const timer=()=>'<div class="eq-timer" data-clock aria-label="Tempo restante"></div>';
+function drawClock(){const el=document.querySelector('[data-clock]');if(!el)return;const n=remain();el.textContent=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')}
+function bars(v){
+ const a=v.aggregate;if(!a)return '<p>Aguardando apuração.</p>';
+ const n=a.answered||0;
+ const b=a.counts.map((x,i)=>'<div class="eq-bar-label"><span>'+ABC[i]+' · '+e(v.options[i])+'</span><strong>'+e(x)+' / '+e(n)+'</strong></div><div class="eq-bar'+(v.correct===i?' correct':'')+'" aria-hidden="true"><span style="width:'+Math.max(0,Math.min(100,100*x/(n||1)))+'%"></span></div>').join('');
+ const conf=a.confidence&&v.type!=='hypothesis'?'<h3>Confiança e respostas esperadas</h3><ul>'+Object.entries(a.confidence).map(([k,x])=>'<li>'+e(CONF[k])+': '+e(x.correct)+'/'+e(x.n)+' respostas esperadas</li>').join('')+'</ul>':'';
+ const pair=a.paired?'<h3>Comparação pareada</h3><p>'+e(a.paired.n)+' participantes responderam às duas etapas. '+(Number.isInteger(a.paired.changed)?e(a.paired.changed)+' mudaram de resposta.':'Respostas esperadas: '+e(a.paired.initial)+' antes e '+e(a.paired.final)+' depois.')+' Isso descreve as respostas, sem apontar causa.</p>':'';
+ return '<p>'+e(n)+' respostas entre '+e(a.participants)+' participantes · '+e(a.missing)+' sem resposta.</p>'+b+(v.type!=='hypothesis'&&v.correct!=null?'<div class="eq-explanation"><strong>Resposta esperada: '+ABC[v.correct]+'</strong><p>'+e(v.explanation)+'</p></div>':'')+conf+pair;
+}
+function student(){
+ const v=live;
+ if(!synced||!v||['idle','ended'].includes(v.phase)||!canAnswer()){landing(true);return}
+ let body='';
+ if(v.phase==='lobby'||!joined){body='<h2>'+e(v.title)+'</h2><p>'+e(selectedClass()?.label)+'</p><p>'+(v.phase==='lobby'?(joined?'Participação confirmada. Aguarde a primeira etapa.':'Confirme sua participação antes da primeira etapa.'):'A entrada de novos participantes terminou. Se você já entrou, aguarde a confirmação do servidor.')+'</p>'+(!joined&&v.phase==='lobby'?button('join','Entrar na atividade ↗',true,waiting):'')}
+ else if(v.phase==='result') body=phaseLine(v)+'<h2>'+e(v.prompt)+'</h2><p>'+(stored?'Sua resposta: '+ABC[stored.choice]+' · '+e(v.options[stored.choice]):'Nenhuma resposta confirmada nesta etapa.')+'</p>'+bars(v)+'<p>Aguarde o professor avançar.</p>';
+ else if(v.phase==='closed'||v.phase==='finalizing')body='<h2>Respostas encerradas</h2><p>Aguardando a apuração do professor.</p>';
+ else if(v.phase==='question'){
+  body=phaseLine(v)+'<h2>'+e(v.prompt)+'</h2>'+timer()+(stored?'<div class="eq-status"><h2>Resposta registrada</h2><p>'+ABC[stored.choice]+' · '+e(v.options[stored.choice])+'</p></div>':'<div class="eq-answers">'+v.options.map((option,i)=>'<button type="button" class="eq-option" data-choice="'+i+'" aria-pressed="'+(selected===i)+'"'+(waiting?' disabled':'')+'><span class="letter">'+ABC[i]+'</span>'+e(option)+'</button>').join('')+'</div>'+(v.confidenceEnabled?'<label class="eq-field"><span>Confiança na resposta (opcional)</span><select id="confidence">'+escOptions([['','Não informar'],...Object.entries(CONF)],confidence)+'</select></label>':'')+button('send','Enviar resposta ↗',true,waiting||selected===null)+'<p class="eq-note">O prazo é validado pelo servidor. A resposta só aparece como registrada após confirmação.</p>');
+ }
+ show('<div class="student-main">'+head('ATIVIDADE EM SALA','EM QUESTÃO')+classChooser()+body+'</div>');
+ chooseClassBindings();drawClock();
+ on('join',()=>work(async()=>{const k=scopeVersion,out=await fb.acknowledge(cid,v);if(k!==scopeVersion)return;joined=out;msg(out?'Participação confirmada.':'Participação não confirmada.')}));
+ stage.querySelectorAll('[data-choice]').forEach(b=>b.onclick=()=>{selected=Number(b.dataset.choice);for(const t of stage.querySelectorAll('[data-choice]'))t.setAttribute('aria-pressed',String(t===b));if(document.querySelector('#send'))document.querySelector('#send').disabled=false});
+ document.querySelector('#confidence')?.addEventListener('change',t=>confidence=t.target.value);
+ on('send',()=>work(async()=>{const k=scopeVersion,step=v.stepId,r=await fb.answer(cid,v,selected,confidence);if(k===scopeVersion&&step===live?.stepId)stored=r.saved;msg(r.same?'Resposta confirmada.':'Já havia uma resposta confirmada. A primeira foi preservada.')}));
+}
+function project(){
+ const v=live;
+ let body='<p>'+e(synced?'Aguardando atividade da turma.':'Aguardando conexão com o servidor.')+'</p>';
+ if(synced&&v&&['lobby','question','closed','result','finalizing'].includes(v.phase)){
+  body=v.phase==='lobby'?'<h2>'+e(v.title)+'</h2><p>Abra a interface do estudante para participar.</p>':
+   v.phase==='question'?phaseLine(v)+'<h2>'+e(v.prompt)+'</h2>'+timer()+v.options.map((x,i)=>'<p class="eq-display-option"><strong class="letter">'+ABC[i]+'</strong>'+e(x)+'</p>').join(''):
+   v.phase==='result'?phaseLine(v)+'<h2>'+e(v.prompt)+'</h2>'+bars(v):'<h2>Respostas encerradas</h2><p>Aguardando apuração.</p>';
+ }
+ show(head('PROJEÇÃO',v?.phase==='result'?'RESULTADOS':'EM QUESTÃO')+classChooser()+body+'<div class="eq-project-tools">'+button('full',document.fullscreenElement?'Sair da tela cheia':'Tela cheia ↗')+'</div>','eq-project');
+ chooseClassBindings();drawClock();on('full',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(stage.firstElementChild?.requestFullscreen)await stage.firstElementChild.requestFullscreen();else msg('Tela cheia indisponível neste navegador.');project()}catch{msg('Não foi possível usar tela cheia.')}});
+}
+function admin(){
+ const v=live;let controls='';
+ if(synced&&v){
+  if(v.phase==='lobby')controls=actions(button('next','Abrir primeira etapa ↗',true),button('finish','Encerrar sessão'));
+  if(v.phase==='question')controls=actions(button('close','Encerrar respostas ↗',true),button('extend','Prorrogar 30 segundos'));
+  if(v.phase==='closed')controls=actions(button('close','Retomar apuração ↗',true));
+  if(v.phase==='result')controls=actions((v.index+1<v.total)?button('next','Próxima etapa ↗',true):button('finish','Concluir sessão ↗',true));
+  if(v.phase==='finalizing')controls=actions(button('finish','Retomar conclusão ↗',true));
+ }
+ const ready=synced&&isActiveClass(selectedClass())&&(!v||['idle','ended'].includes(v.phase));
+ show(head('ÁREA DOCENTE','CONTROLE')+'<div class="eq-grid"><div>'+classChooser()+'<h2>'+e(v?.title||'Sessão da turma')+'</h2><p>'+e(synced?({lobby:'Aguardando a turma',question:'Respostas abertas',closed:'Respostas encerradas',result:'Apuração disponível',finalizing:'Concluindo sessão',ended:'Sessão concluída'}[v?.phase]||'Nenhuma sessão ativa'):'Sem confirmação do servidor')+'</p><p id="teacher-counts">'+(counts?e(counts.answered)+' respostas / '+e(counts.participants)+' participantes':'')+'</p>'+(v?.phase==='question'?phaseLine(v)+timer():'')+(v?.phase==='result'?bars(v):'')+controls+'</div><div class="eq-rule"><h2>Preparar atividade</h2>'+actions(link('bank','Banco'),link('builder','Montar'),link('import','Importar JSON'))+'<h2>Operação em sala</h2>'+actions(link('project','Projeção'),link('history','Histórico'))+(ready?actions(link('activate','Ativar nesta turma')):'')+'</div></div>');
+ chooseClassBindings();drawClock();on('next',()=>work(()=>fb.next(cid,v)));on('close',()=>work(()=>fb.close(cid,v)));on('extend',()=>work(()=>fb.extend(cid,v.runId,v.stepId)));on('finish',()=>work(()=>fb.finish(cid,v)));
+}
+async function loadBank(){bank=await fb.listActivities();bank.sort((a,b)=>ts(b.createdAt)-ts(a.createdAt))}
+function draftFrom(row){
+ editor={pkg:structuredClone(row?.package||empty()),seconds:row?.defaultSeconds??90,scope:row?.scope||'TODAS',previous:row?.id||null,question:null};
+}
+function bankPage(activate=false){
+ const view=activate?bank.filter(b=>b.status==='approved'&&(b.scope==='TODAS'||b.scope===cid)):bank;
+ show(head('ÁREA DOCENTE',activate?'ATIVAR':'BANCO')+'<div class="eq-grid"><div>'+classChooser()+'<h2>'+(activate?'Turma que está em sala':'Banco privado permanente')+'</h2>'+(!view.length?'<p>Nenhuma atividade disponível.</p>':'<div class="eq-list">'+view.map((x,i)=>'<div><div><strong>'+e(x.package?.title)+'</strong><small>v'+e(x.version||1)+' · '+e(x.status==='approved'?'Aprovada':'Rascunho')+' · '+e(x.scope)+'</small></div><div>'+button('use-'+i,activate?'Ativar ↗':'Revisar')+(!activate&&x.status==='draft'?button('approve-'+i,'Aprovar'):'')+'</div></div>').join('')+'</div>')+'</div><div class="eq-rule"><p>'+(activate?'Confirme a turma antes de abrir. A atividade é aplicada presencialmente.':'Toda revisão gera uma versão independente, em rascunho. Uma sessão guarda a versão escolhida.')+'</p>'+actions(link('admin','Voltar'),...(!activate?[button('new','Montar atividade',true),link('import','Importar JSON')]:[]))+'</div></div>');
+ chooseClassBindings();
+ for(const [i,x] of view.entries()){
+  on('use-'+i,()=>activate?work(async()=>{if(!synced||!isActiveClass(selectedClass()))throw Error('Aguardando confirmação de uma turma ativa.');const c=cid;await fb.activate(c,x.id);if(c===cid)setRoute('admin')}):(draftFrom(x),setRoute('builder')));
+  on('approve-'+i,()=>work(async()=>{if(!confirm('Aprovar a versão indicada para aplicação em sala?'))return;await fb.approveDraft(x.id);await loadBank();msg('Versão aprovada. A atividade ainda não foi ativada.')}));
+ }
+ on('new',()=>{draftFrom(null);setRoute('builder')});
+}
+const line=(label,name,value='',type='text')=>'<label class="eq-field"><span>'+e(label)+'</span><input type="'+type+'" name="'+name+'" value="'+e(value)+'"></label>';
+const area=(label,name,value='')=>'<label class="eq-field"><span>'+e(label)+'</span><textarea name="'+name+'" rows="4">'+e(value)+'</textarea></label>';
+const select=(label,name,pairs,value)=>'<label class="eq-field"><span>'+e(label)+'</span><select name="'+name+'">'+escOptions(pairs,value)+'</select></label>';
+function preserveEditor(){
+ const f=document.forms.metadata;if(!f)return;
+ const d=new FormData(f);
+ for(const p of ['title','unit','source'])editor.pkg[p]=d.get(p).trim();
+ editor.scope=d.get('scope');editor.seconds=Number(d.get('seconds'));
+}
+function builder(){
+ if(!editor)draftFrom(null);const {pkg: p}=editor, q=editor.question==null?null:p.questions[editor.question];
+ const bankQuestions=p.questions.map((x,i)=>'<div><div><strong>'+e(x.topic)+'</strong><small>'+e(x.id)+'</small></div>'+button('edit-q-'+i,'Editar')+'</div>').join('');
+ const steps=p.steps.map((s,i)=>'<div class="eq-detail"><p><strong>'+String(i+1).padStart(2,'0')+' · '+e(p.questions.find(x=>x.id===s.questionId)?.topic||s.questionId)+'</strong></p><form class="step-form">'+select('Função','type',Object.entries(TYPES),s.type)+line('Segundos (vazio: padrão)','seconds',s.seconds??'','number')+'<label class="eq-check"><input type="checkbox" name="confidence"'+(s.confidence?' checked':'')+'> Confiança opcional</label></form>'+actions(button('up-'+i,'Subir',false,i===0),button('down-'+i,'Descer',false,i===p.steps.length-1),button('rm-'+i,'Retirar'))+'</div>').join('');
+ show(head('ÁREA DOCENTE','MONTAR ATIVIDADE')+'<div class="eq-grid"><div><form name="metadata">'+line('Título','title',p.title)+line('Unidade','unit',p.unit)+area('Fonte da atividade','source',p.source)+select('Abrangência','scope',[['TODAS','TODAS'],...ctx.classes.map(x=>[x.id,x.label||x.id])],editor.scope)+line('Tempo padrão (segundos)','seconds',editor.seconds,'number')+'</form><h2>Questões</h2><div class="eq-list">'+bankQuestions+'</div><h3>'+(q?'Editar questão':'Nova questão')+'</h3><form name="question">'+line('Tópico','topic',q?.topic)+area('Enunciado','prompt',q?.prompt)+area('Alternativas (uma por linha; 2 a 8)','options',q?.options?.join('\n'))+line('Índice da alternativa esperada (0 = A)','correct',q?.correct??'','number')+area('Justificativa','explanation',q?.explanation)+area('Fonte da questão','qsource',q?.source)+actions(button('save-q','Aplicar edição',true),...(q?[button('cancel-q','Nova questão')]:[]))+'</form></div><div><h2>Sequência</h2><div id="candidate-steps">'+steps+'</div>'+(p.questions.length?'<label class="eq-field"><span>Reutilizar questão</span><select id="use-question">'+escOptions(p.questions.map(x=>[x.id,x.topic]))+'</select></label>'+actions(button('add-step','Acrescentar etapa')):'<p>Inclua uma questão para montar a primeira etapa.</p>')+actions(button('save-draft','Salvar versão em rascunho ↗',true,waiting),link('bank','Voltar ao banco'))+'<p class="eq-note">O rascunho é privado. A aprovação e a aplicação são separadas.</p></div></div>');
+ stage.querySelectorAll('form').forEach(f=>f.onsubmit=ev=>ev.preventDefault());
+ for(const [i,f] of [...stage.querySelectorAll('.step-form')].entries())f.onchange=()=>{const d=new FormData(f);Object.assign(p.steps[i],{type:d.get('type'),seconds:d.get('seconds')===''?null:Number(d.get('seconds')),confidence:d.get('confidence')==='on'})};
+ for(let i=0;i<p.steps.length;i++){
+  on('up-'+i,()=>{preserveEditor();p.steps=moveStep(p.steps,i,i-1);builder()});
+  on('down-'+i,()=>{preserveEditor();p.steps=moveStep(p.steps,i,i+1);builder()});
+  on('rm-'+i,()=>{preserveEditor();p.steps.splice(i,1);builder()});
+ }
+ for(let i=0;i<p.questions.length;i++)on('edit-q-'+i,()=>{preserveEditor();editor.question=i;builder()});
+ on('cancel-q',()=>{preserveEditor();editor.question=null;builder()});
+ on('add-step',()=>{preserveEditor();p.steps.push({questionId:document.querySelector('#use-question').value,type:'question',seconds:null,confidence:false});builder()});
+ on('save-q',()=>{
+  preserveEditor();const d=new FormData(document.forms.question), index=d.get('correct'),v={id:q?.id||crypto.randomUUID(),topic:d.get('topic').trim(),prompt:d.get('prompt').trim(),options:d.get('options').split(/\r?\n/).map(x=>x.trim()).filter(Boolean),correct:index===''?-1:Number(index),explanation:d.get('explanation').trim(),source:d.get('qsource').trim()};
+  try{validatePackage({version:1,title:'Conferência',unit:'Conferência',source:'Conferência',questions:[v],steps:[{questionId:v.id,type:'question'}]})}catch(err){emitError(err);return}
+  if(q)p.questions[editor.question]=v;else{p.questions.push(v);p.steps.push({questionId:v.id,type:'question',seconds:null,confidence:false})}
+  editor.question=null;msg('Questão conferida. Salve o rascunho para enviá-la ao banco.');builder();
+ });
+ on('save-draft',()=>work(async()=>{preserveEditor();validatePackage(p);await fb.saveVersion(p,editor.seconds,editor.scope,editor.previous);editor=null;msg('Rascunho confirmado no banco privado.');setRoute('bank')}));
+}
+function importPage(){
+ show(head('ÁREA DOCENTE','IMPORTAR')+'<div class="eq-grid"><div><h2>Atividade preparada fora do portal</h2><p>Cole um pacote JSON v1 ou selecione o arquivo. Nada é salvo antes da revisão.</p><label class="eq-field"><span>Arquivo JSON</span><input type="file" id="file" accept=".json,application/json"></label><label class="eq-field"><span>JSON da atividade</span><textarea id="json" rows="13"></textarea></label>'+actions(button('verify-json','Conferir importação ↗',true),link('builder','Montar manualmente'))+'</div><div id="import-preview"><h2>Conferência antes de salvar</h2><p>Nenhum pacote conferido.</p></div></div>');
+ const input=document.querySelector('#json'), target=document.querySelector('#import-preview');
+ let pending=null;
+ const reset=()=>{pending=null;target.innerHTML='<h2>Conferência antes de salvar</h2><p>Nenhum pacote conferido.</p>'};
+ input.oninput=reset;
+ document.querySelector('#file').onchange=async ev=>{reset();const f=ev.target.files?.[0];if(!f)return;if(f.size>150000){msg('O pacote excede 150 kB.');return}input.value=await f.text();reset()};
+ on('verify-json',()=>{
+  reset();msg('');
+  try{if(new TextEncoder().encode(input.value).length>150000)throw Error('O pacote excede 150 kB.');const pkg=JSON.parse(input.value), steps=validatePackage(pkg);pending=pkg;
+   target.innerHTML='<h2>'+e(pkg.title)+'</h2><div class="eq-list">'+steps.map(s=>'<div><div><strong>'+e(TYPES[s.type])+'</strong><p>'+e(s.prompt)+'</p><ol type="A">'+s.options.map(o=>'<li>'+e(o)+'</li>').join('')+'</ol><p>Resposta esperada: '+ABC[s.correct]+'</p><p>'+e(s.explanation)+'</p></div></div>').join('')+'</div>'+actions(button('edit-json','Revisar no construtor ↗',true))+'<p class="eq-note">Validação estrutural. Verifique fontes e conteúdo.</p>';
+   on('edit-json',()=>{if(!pending)return;draftFrom(null);editor.pkg=pending;setRoute('builder')});
+  }catch(err){emitError(err)}
+ });
+}
+function historyPage(){
+ show(head('ÁREA DOCENTE','HISTÓRICO')+classChooser()+(listing.length?'<div class="eq-list">'+listing.map((x,i)=>'<div><div><strong>'+e(x.title)+'</strong><small>Versão '+e(x.version||1)+'</small></div>'+button('r-'+i,'Ver relatório')+'</div>').join('')+'</div>':'<p>Nenhuma sessão concluída nesta turma.</p>')+actions(link('admin','Voltar')));
+ chooseClassBindings();listing.forEach((x,i)=>on('r-'+i,()=>setRoute('report/'+encodeURIComponent(x.id))));
+}
+function reportPage(){
+ if(!report){show(head('ÁREA DOCENTE','RELATÓRIO')+'<p>Aguardando a leitura privada do relatório.</p>');return}
+ const {run,rows,id}=report;
+ show(head('ÁREA DOCENTE','RELATÓRIO')+'<h2>'+e(run.title)+'</h2><p>'+e(selectedClass()?.label)+' · versão '+e(run.version||1)+'</p>'+rows.map(({item,aggregate},i)=>'<details class="eq-detail"><summary>'+String(i+1).padStart(2,'0')+' · '+e(item.prompt)+'</summary>'+bars({aggregate,options:item.options,...(item.type==='hypothesis'?{}:{correct:item.correct,explanation:item.explanation})})+'</details>').join('')+
+ actions(button('csv','Exportar relatório CSV'),button('release','Liberar nesta turma após aplicação em todas'),button('override','Decisão explícita de liberação'),link('history','Voltar')));
+ on('csv',()=>{
+  const file=new Blob([csv([['Turma','Versão','Etapa','Alternativa','Respostas','Total respondentes','Participantes'],...rows.flatMap(({item,aggregate},i)=>item.options.map((x,j)=>[selectedClass()?.label,run.version||1,i+1,x,aggregate.counts[j],aggregate.answered,aggregate.participants]))])],{type:'text/csv;charset=utf-8'});
+  const url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download='tl1-em-questao-relatorio.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+ const release=explicit=>work(async()=>{if(!confirm(explicit?'Liberar mesmo que a outra turma ainda não tenha concluído esta versão?':'Confirmar a liberação dos detalhes individuais desta turma?'))return;const c=selectedClass();await fb.release(cid,id,ctx.classes.filter(x=>x.term===c?.term&&isActiveClass(x)),explicit);msg('Detalhes individuais liberados nesta turma.')});
+ on('release',()=>release(false));on('override',()=>release(true));
+}
+function mine(){
+ if(detail){
+  show(head('ÁREA DO ESTUDANTE','MEUS RESULTADOS')+detail.map(x=>'<details class="eq-detail"><summary>'+e(x.prompt)+'</summary><p>'+(x.choice===null?'Sem resposta confirmada.':'Sua resposta: '+ABC[x.choice]+' · '+e(x.options[x.choice]))+'</p>'+(x.correct==null?'':'<p>Resposta esperada: '+ABC[x.correct]+' · '+e(x.options[x.correct])+'</p><p>'+e(x.explanation)+'</p><small>'+e(x.source)+'</small>')+'</details>').join('')+actions(button('back-mine','Voltar')));on('back-mine',()=>{detail=null;render()});return;
+ }
+ show(head('ÁREA DO ESTUDANTE','MEUS RESULTADOS')+classChooser()+(history.length?'<div class="eq-list">'+history.map((x,i)=>'<div><div><strong>'+e(x.title)+'</strong><p>'+e(x.summary?.sent)+' / '+e(x.summary?.steps)+' respostas confirmadas.</p><p>'+e(x.summary?.correct)+' / '+e(x.summary?.evaluated)+' respostas esperadas entre as etapas avaliáveis.</p><small>'+(x.detailsReleased?'Detalhes disponíveis.':'Detalhes aguardando liberação docente.')+'</small></div>'+(x.detailsReleased?button('details-'+i,'Abrir detalhes'):'')+'</div>').join('')+'</div>':'<p>Nenhuma sessão concluída disponível para você.</p>')+actions(link('student','Voltar')));
+ chooseClassBindings();history.forEach((x,i)=>on('details-'+i,()=>work(async()=>{
+  const authToken=authVersion,routeToken=routeLoad,uid=ctx?.uid;
+  const result=await fb.ownDetails(x.classId,x.id);
+  if(authToken!==authVersion||routeToken!==routeLoad||ctx?.uid!==uid||route()!=='mine')return;
+  if(!result.length)throw Error('Nenhum detalhe disponível.');
+  detail=result;
+ })));
+}
+function render(){
+ const r=route();
+ if(r==='builder'&&editor&&document.forms.metadata)preserveEditor();
+ nav.innerHTML=ctx?([['student','Estudante'],['mine','Meus resultados'],...(ctx.admin?[['admin','Professor']]:[]),...(canProject()?[['project','Projeção']]:[])].map(([n,l])=>'<a href="#'+n+'"'+(r===n?' aria-current="page"':'')+'>'+l+'</a>').join('')+'<button type="button" class="secondary" id="logout">Sair</button>'):'';
+ on('logout',async()=>{if(signingOut)return;signingOut=true;resetPrivateState();msg('Encerrando a sessão…');try{await fb.logout()}catch{msg('Não foi possível confirmar a saída. Entre novamente para usar o portal.')}finally{signingOut=false;render()}});
+ if(!ctx){landing();return}
+ if(r==='project'){
+  if(!canProject()){show(head('EM QUESTÃO','ACESSO RESTRITO')+'<p>A projeção exige autorização para a turma.</p>');return}
+  project();
+ }else if(r==='mine')mine();
+ else if(r==='student')student();
+ else if(!ctx.admin)show(head('EM QUESTÃO','ACESSO RESTRITO')+'<p>Esta área exige autorização docente.</p>');
+ else if(r==='admin')admin();else if(r==='bank'||r==='activate')bankPage(r==='activate');
+ else if(r==='builder')builder();else if(r==='import')importPage();else if(r==='history')historyPage();else if(r.startsWith('report/'))reportPage();else admin();
+ document.title=(stage.querySelector('h1')?.textContent||'Em questão')+' | TL1';
+}
+let routeLoad=0;
+async function onRoute(){
+ const id=++routeLoad,r=route(), c=cid;
+ if(r!=='mine')detail=null;
+ if(!r.startsWith('report/'))report=null;
+ render();if(!ctx||!cid)return;
+ try{
+  if(['bank','activate'].includes(r)&&ctx.admin){await loadBank()}
+  if(r==='history'&&ctx.admin){const out=await fb.listRuns(c);if(id===routeLoad)listing=out.sort((a,b)=>ts(b.completedAt)-ts(a.completedAt))}
+  if(r.startsWith('report/')&&ctx.admin){const runId=decodeURIComponent(r.slice(7));if(!/^[a-zA-Z0-9_-]{1,150}$/.test(runId))throw Error('Relatório inválido.');const out=await fb.report(c,runId);if(id===routeLoad)report={...out,id:runId}}
+  if(r==='mine'&&!ctx.admin){const groups=await Promise.all(ctx.classes.filter(x=>['student','historical'].includes(x.role)).map(async x=>(await fb.history(x.id,'quiz')).map(row=>({...row,classId:x.id}))));if(id===routeLoad)history=groups.flat().sort((a,b)=>ts(b.completedAt)-ts(a.completedAt))}
+  if(id===routeLoad){render();refreshOwn();refreshCounts()}
+ }catch(err){if(id===routeLoad)emitError(err)}
+}
+let authVersion=0;
+function resetPrivateState(){
+ const token=++authVersion;routeLoad++;workGeneration++;waiting=false;stage.removeAttribute('aria-busy');
+ ctx=null;cid='';bank=[];editor=null;report=null;detail=null;history=[];listing=[];subscribe();
+ return token;
+}
+fb.watchAuth(async user=>{
+ const token=resetPrivateState();
+ if(!user){msg('');render();return}
+ try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');cid=ctx.activeClassId||((ctx.admin||ctx.classes.some(c=>c.role==='projector'))?ctx.classes.find(c=>c.id===requestedClass)?.id:'')||ctx.mainClassId||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
+});
+addEventListener('hashchange',onRoute);
+addEventListener('online',()=>{if(ctx)subscribe()});
+addEventListener('offline',()=>{synced=false;live=null;ownVersion++;render();msg('Sem conexão confirmada. Nenhum registro foi declarado concluído.')});
+document.addEventListener('fullscreenchange',()=>{if(route()==='project'&&canProject())project()});
+setInterval(()=>{
+ drawClock();const v=live,k=v?.runId+'/'+v?.stepId;
+ if(ctx?.config?.quizDeadlineCloseEnabled===true&&ctx?.admin&&route()==='admin'&&synced&&v?.phase==='question'&&remain()===0&&!waiting&&k!==lastAuto){
+  lastAuto=k;
+  work(async()=>{try{await fb.close(cid,v,{deadlineOnly:true})}catch(err){if(err?.code==='permission-denied')setTimeout(()=>{if(lastAuto===k)lastAuto=''},10000);throw err}});
+ }
+},500);
+setInterval(()=>{if(document.visibilityState==='visible')refreshCounts()},20000);
+render();

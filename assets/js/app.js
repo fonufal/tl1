@@ -5,11 +5,32 @@ const concepts=window.TL1_CONCEPTS, units=window.TL1_UNITS;
 const readings=window.TL1_READINGS||{};
 const byId=Object.fromEntries(concepts.map(c=>[c.id,c]));
 const storeKey='tl1-study-v1';
-let state=JSON.parse(localStorage.getItem(storeKey)||'{"sessions":0,"ratings":{},"units":{},"recent":[]}');
+const emptyStudy=()=>({sessions:0,ratings:{},units:{},recent:[]});
+let studyStore=storeKey;
+function readStudy(key){
+ try {const x=JSON.parse(localStorage.getItem(key)||'null');return x&&Number.isSafeInteger(x.sessions)&&x.ratings&&x.units&&Array.isArray(x.recent)?x:emptyStudy()}catch{return emptyStudy()}
+}
+let state=readStudy(studyStore);
 let current=null, timer=null, remaining=120, currentStage='read', stageRunning=false;
 let mediaRecorder=null, audioStream=null, audioChunks=[], audioUrl='', recognition=null, transcriptFinal='';
 const challengeLabels={explique:'Explique',compare:'Compare',conecte:'Conecte',exemplo:'Dê um exemplo',problema:'Identifique o problema',autor:'Autor, tradição ou domínio',tempo:'Linha do tempo'};
-function save(){localStorage.setItem(storeKey,JSON.stringify(state))}
+function save(){try{localStorage.setItem(studyStore,JSON.stringify(state));return true}catch{return false}}
+if(document.getElementById('study-sync')){
+ window.TL1VoiceStudy={
+  readLegacy:()=>readStudy(storeKey),
+  useAccount(uid){
+   const next=uid?storeKey+':'+encodeURIComponent(uid):storeKey;
+   if(studyStore!==next){
+    if(mediaRecorder){mediaRecorder.onstop=null;mediaRecorder.ondataavailable=null}
+    if(recognition){recognition.onresult=null;recognition.onerror=null}
+    stopRecording(true);
+    studyStore=next;state=readStudy(studyStore);
+    renderChallenge(makeChallenge($('#mode-select').value),false);
+   }
+   renderStudy();
+  }
+ };
+}
 function unitName(id){return id==='all'?'Curso inteiro':(units.find(u=>u.id===id)?.title||id)}
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),1800)}
 function route(){
@@ -229,7 +250,7 @@ $('#evaluate-transcript').onclick=evaluateTranscript;
 $('#copy-button').onclick=async()=>{await navigator.clipboard.writeText(`${current.title}\n${current.prompt}`);toast('Desafio copiado.')};
 $('#read-time').onchange=()=>{if(!stageRunning){resetTimer();if(currentStage==='read'&&current)$('#reading-content').innerHTML=readingHTML(current,Number($('#read-time').value))}};
 ['#study-time','#speak-time'].forEach(id=>$(id).onchange=()=>{if(!stageRunning)resetTimer()});
-$$('.rating-buttons button').forEach(b=>b.onclick=()=>{state.ratings[current.id]=b.dataset.rating;save();toast('Autoavaliação salva neste dispositivo.');renderChallenge(makeChallenge($('#mode-select').value))});
-$('#clear-history').onclick=()=>{if(confirm('Apagar todo o histórico salvo neste navegador?')){state={sessions:0,ratings:{},units:{},recent:[]};save();renderStudy();toast('Histórico apagado.')}};
+$$('.rating-buttons button').forEach(b=>b.onclick=()=>{state.ratings[current.id]=b.dataset.rating;const saved=save();toast(saved?'Autoavaliação salva neste dispositivo.':'Autoavaliação temporária: o armazenamento local está indisponível.');if(window.TL1VoiceStudy)window.dispatchEvent(new CustomEvent('tl1-study-rating',{detail:{concept:current.id,unit:byId[current.id]?.unit,rating:b.dataset.rating}}));renderChallenge(makeChallenge($('#mode-select').value))});
+$('#clear-history').onclick=()=>{if(confirm(window.TL1VoiceStudy?'Apagar o histórico local em exibição? Registros sincronizados não serão apagados.':'Apagar todo o histórico salvo neste navegador?')){state={sessions:0,ratings:{},units:{},recent:[]};save();renderStudy();toast('Histórico apagado.')}};
 buildUnits();buildGlossary();route();renderChallenge(makeChallenge('explique'),false);
 })();

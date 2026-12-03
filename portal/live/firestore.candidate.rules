@@ -46,6 +46,13 @@ service cloud.firestore {
       return /databases/$(database)/documents/classes/$(classId)/sessions/$(sessionId);
     }
 
+    // Vincula novos registros legados à conta Google institucional; não apaga vínculos existentes.
+    function legacyOwnEligible(data) {
+      return googleUser() && request.auth.token.email is string
+        && request.auth.token.email.lower().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$')
+        && data.emailNormalized == request.auth.token.email.lower();
+    }
+
     function classData(classId) {
       return get(classPath(classId)).data;
     }
@@ -98,13 +105,13 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
 
       match /eligible/{eligibilityId} {
-        allow get: if googleUser();
+        allow get: if isAdmin() || legacyOwnEligible(resource.data);
         allow list: if isAdmin();
         allow create, delete: if isAdmin();
 
         allow update: if isAdmin()
           || (
-            googleUser()
+            legacyOwnEligible(resource.data)
             && (!('boundUid' in resource.data) || resource.data.boundUid == '')
             && request.resource.data.keys().hasOnly([
               'name', 'matricula', 'email', 'emailNormalized', 'course', 'status',
@@ -177,6 +184,7 @@ service cloud.firestore {
           && validTopicId(request.resource.data.topicId)
           && !(request.resource.data.topicId in classData(classId).disabledTopics)
           && request.resource.data.createdAt == request.time
+          && legacyOwnEligible(get(eligiblePath(classId, request.resource.data.eligibilityId)).data)
           && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.status == 'active'
           && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.name == request.resource.data.name
           && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.matricula == request.resource.data.matricula
@@ -225,6 +233,13 @@ service cloud.firestore {
           allow create: if registered(classId)
             && classData(classId).evaluationOpen == true
             && get(sessionPath(classId, sessionId)).data.status == 'rating'
+            && get(sessionPath(classId, sessionId)).data.ratingStartedAt is timestamp
+            && get(sessionPath(classId, sessionId)).data.ratingSeconds is int
+            && get(sessionPath(classId, sessionId)).data.ratingSeconds >= 10
+            && get(sessionPath(classId, sessionId)).data.ratingSeconds <= 300
+            && request.time >= get(sessionPath(classId, sessionId)).data.ratingStartedAt
+            && request.time < get(sessionPath(classId, sessionId)).data.ratingStartedAt
+              + duration.value(get(sessionPath(classId, sessionId)).data.ratingSeconds, 's')
             && get(sessionPath(classId, sessionId)).data.currentPresenter.uid == request.resource.data.presenterUid
             && request.resource.data.presenterUid != request.auth.uid
             && request.resource.data.evaluatorUid == request.auth.uid
@@ -256,6 +271,7 @@ service cloud.firestore {
           && request.resource.data.name.size() >= 2
           && request.resource.data.name.size() <= 120
           && request.resource.data.createdAt == request.time
+          && legacyOwnEligible(get(eligiblePath(classId, request.resource.data.eligibilityId)).data)
           && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.status == 'active'
           && get(eligiblePath(classId, request.resource.data.eligibilityId)).data.name == request.resource.data.name
           && (
@@ -274,6 +290,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.createdAt == request.time
+          && legacyOwnEligible(get(eligiblePath(classId, eligibilityId)).data)
           && get(eligiblePath(classId, eligibilityId)).data.status == 'active'
           && (
             !('boundUid' in get(eligiblePath(classId, eligibilityId)).data)
@@ -392,15 +409,79 @@ service cloud.firestore {
     function portalMembership(classId, uid) {
       return /databases/$(database)/documents/portalV2Classes/$(classId)/members/$(uid);
     }
+    function portalOfferAssignment(term, email) {
+      return /databases/$(database)/documents/portalV2Offers/$(term)/emailAssignments/$(email);
+    }
+    function portalClassRecord(classId) {
+      return get(/databases/$(database)/documents/portalV2Classes/$(classId)).data;
+    }
+    function portalConfigData() {
+      return get(/databases/$(database)/documents/portalV2Config/current).data;
+    }
+    function portalAssignedTo(classId) {
+      let config = portalConfigData();
+      let c = portalClassRecord(classId);
+      let term = config.get('activeTerm', '');
+      return config.enabled == true && term is string && term != ''
+        && c.term == term && c.get('status', 'active') == 'active'
+        && portalAssignmentMatches(term, classId);
+    }
+    function portalAssignmentMatches(term, classId) {
+      let assigned = get(portalOfferAssignment(term, portalEmail()));
+      return assigned != null && assigned.data.active == true && assigned.data.classId == classId;
+    }
+    function activeAssignmentAfter(term, email, classId) {
+      let next = getAfter(portalOfferAssignment(term, email));
+      return next != null && next.data.active == true && next.data.classId == classId;
+    }
+    function portalAdminEnrollment(classId, email) {
+      let c = portalClassRecord(classId);
+      let d = request.resource.data;
+      return portalAdmin() && email.matches('^[^@/ ]+@[^@/ ]+[.][^@/ ]+$') && email == email.lower()
+        && d.active is bool && d.uid is string
+        && (!d.active || (c.get('status', 'active') == 'active'
+          && c.term == portalConfigData().get('activeTerm', '')
+          && activeAssignmentAfter(c.term, email, classId)));
+    }
+    function portalMembershipMatches(classId) {
+      let member = get(portalMembership(classId, request.auth.uid));
+      let enrollment = get(portalEnrollment(classId));
+      return member != null && enrollment != null && member.data.email == portalEmail()
+        && enrollment.data.active == true && enrollment.data.uid == request.auth.uid;
+    }
     function portalMember(classId) {
       return googleUser()
         && request.auth.token.email is string
-        && portalEmail().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$')
-        && exists(portalMembership(classId, request.auth.uid))
+        && portalAssignedTo(classId) && portalMembershipMatches(classId);
+    }
+    // Staff grants are provisioned by the professor, never by the client.
+    function portalStaff(classId) {
+      return get(/databases/$(database)/documents/portalV2Classes/$(classId)/roles/$(request.auth.uid)).data;
+    }
+    function portalMonitor(classId, scope) {
+      return googleUser() && request.auth.token.email is string
+        && portalStaff(classId).active == true && portalStaff(classId).email == portalEmail()
+        && portalStaff(classId).role == 'monitor' && scope in portalStaff(classId).scopes;
+    }
+    function portalProjector(classId) {
+      return googleUser() && request.auth.token.email is string
+        && portalStaff(classId).active == true && portalStaff(classId).email == portalEmail()
+        && portalStaff(classId).role == 'projector';
+    }
+    function portalHistorical(classId) {
+      return googleUser() && request.auth.token.email is string
+        && portalClassRecord(classId).get('status','active') == 'archived'
         && get(portalMembership(classId, request.auth.uid)).data.email == portalEmail()
-        && exists(portalEnrollment(classId))
-        && get(portalEnrollment(classId)).data.active == true
-        && get(portalEnrollment(classId)).data.uid == request.auth.uid;
+        && get(portalMembership(classId, request.auth.uid)).data.get('historicalAccess', false) == true;
+    }
+    function portalEnabled() {
+      return portalConfigData().enabled == true;
+    }
+    function portalQuizEnabled() {
+      return portalEnabled() && get(/databases/$(database)/documents/portalV2Config/current).data.get('quizEnabled', false) == true;
+    }
+    function portalVoiceEnabled() {
+      return portalEnabled() && get(/databases/$(database)/documents/portalV2Config/current).data.get('voiceStudyEnabled', false) == true;
     }
     function portalLive(classId) {
       return get(/databases/$(database)/documents/portalV2Classes/$(classId)/quizLive/current).data;
@@ -412,17 +493,62 @@ service cloud.firestore {
       allow get: if googleUser() && id == 'current';
       allow list, write: if portalAdmin();
     }
+    match /portalV2Offers/{term}/rosterAudit/{id} {
+      allow get,list: if portalAdmin();
+      allow create: if portalAdmin() && term == portalConfigData().get('activeTerm','')
+        && request.resource.data.keys().hasOnly(['by','email','action','from','to','at'])
+        && request.resource.data.by == request.auth.uid && request.resource.data.at == request.time
+        && request.resource.data.email is string && request.resource.data.email == request.resource.data.email.lower()
+        && request.resource.data.action in ['add','index','edit','revoke','reactivate','transfer']
+        && (request.resource.data.from == null || request.resource.data.from is string)
+        && (request.resource.data.to == null || request.resource.data.to is string);
+      allow update,delete: if false;
+    }
+    match /portalV2Offers/{term}/emailAssignments/{email} {
+      allow get: if portalAdmin() || (googleUser() && request.auth.token.email is string
+        && portalEnabled() && term == portalConfigData().get('activeTerm','') && email == portalEmail());
+      allow list: if portalAdmin();
+      allow create, update: if portalAdmin() && term == portalConfigData().get('activeTerm','')
+        && email == email.lower() && email.matches('^[^@/ ]+@[^@/ ]+[.][^@/ ]+$')
+        && request.resource.data.classId is string && request.resource.data.active is bool
+        && (!request.resource.data.active || (
+          portalClassRecord(request.resource.data.classId).term == term
+          && portalClassRecord(request.resource.data.classId).get('status','active') == 'active'
+          && getAfter(/databases/$(database)/documents/portalV2Classes/$(request.resource.data.classId)/eligibleEmails/$(email)).data.active == true
+        ));
+      allow delete: if false;
+    }
     match /portalV2Activities/{activityId} {
       allow read, write: if portalAdmin();
     }
     match /portalV2Classes/{classId} {
-      allow get: if portalAdmin() || portalMember(classId);
+      allow get: if portalAdmin() || portalMember(classId) || (portalEnabled() && (portalHistorical(classId) || portalProjector(classId) || portalMonitor(classId, 'presentations') || portalMonitor(classId, 'attendance') || portalMonitor(classId, 'quiz')));
       allow list, write: if portalAdmin();
+      match /roles/{uid} {
+        allow get: if portalAdmin() || (googleUser() && uid == request.auth.uid
+          && (resource == null || resource.data.email == portalEmail()));
+        allow list, write: if portalAdmin();
+      }
+      match /publishedNotices/{noticeId} {
+        // Only published documents belong here. Drafts are never readable by students.
+        allow get, list: if portalAdmin() || portalMember(classId);
+        allow create, update: if portalAdmin()
+          && request.resource.data.keys().hasOnly(['title','body','publishedAt'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 160
+          && request.resource.data.body is string && request.resource.data.body.size() > 0 && request.resource.data.body.size() <= 6000
+          && request.resource.data.publishedAt == request.time;
+        allow delete: if false;
+      }
+      match /noticeDrafts/{noticeId} { allow read, write: if portalAdmin(); }
       match /eligibleEmails/{email} {
-        allow get: if portalAdmin() || (googleUser() && email == portalEmail());
-        allow list, create, delete: if portalAdmin();
-        allow update: if portalAdmin() || (
-          googleUser() && email == portalEmail() && resource.data.active == true
+        allow get: if portalAdmin() || (googleUser() && request.auth.token.email is string && email == portalEmail()
+          && portalAssignedTo(classId));
+        allow list: if portalAdmin();
+        allow delete: if false;
+        allow create: if portalAdminEnrollment(classId,email);
+        allow update: if portalAdminEnrollment(classId,email) || (
+          googleUser() && request.auth.token.email is string && email == portalEmail()
+          && resource.data.active == true && portalAssignedTo(classId)
           && (!('uid' in resource.data) || resource.data.uid == '')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid','boundAt'])
           && request.resource.data.uid == request.auth.uid
@@ -434,20 +560,24 @@ service cloud.firestore {
         allow get: if portalAdmin() || (googleUser() && uid == request.auth.uid);
         allow list, update, delete: if portalAdmin();
         allow create: if portalAdmin() || (
-          googleUser() && uid == request.auth.uid
+          googleUser() && request.auth.token.email is string && uid == request.auth.uid && portalAssignedTo(classId)
           && request.resource.data.keys().hasOnly(['email','name','boundAt'])
           && request.resource.data.email == portalEmail()
-          && portalEmail().matches('^[^@]+@([a-z0-9-]+[.])*ufal[.]br$')
           && get(portalEnrollment(classId)).data.active == true
-          && get(portalEnrollment(classId)).data.name == request.resource.data.name
+          && get(portalEnrollment(classId)).data.get('name','') == request.resource.data.name
           && getAfter(portalEnrollment(classId)).data.uid == uid
           && request.resource.data.boundAt == request.time
         );
       }
       match /quizLive/{id} {
-        allow get: if id == 'current' && (portalAdmin() || portalMember(classId));
+        allow get: if id == 'current' && (portalAdmin() || (portalQuizEnabled() && (portalMember(classId) || portalProjector(classId))));
         allow list, create, delete: if portalAdmin();
         allow update: if portalAdmin() && (
+          !(resource.data.phase == 'question' && request.resource.data.phase == 'closed'
+            && request.resource.data.get('closeMode', '') == 'expiry')
+          || (request.resource.data.updatedAt == request.time
+            && request.time >= resource.data.openedAt + duration.value(resource.data.seconds, 's'))
+        ) && (
           !(resource.data.phase == 'question'
             && request.resource.data.phase == 'question'
             && resource.data.runId == request.resource.data.runId
@@ -461,7 +591,7 @@ service cloud.firestore {
         match /participants/{uid} {
           allow get: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid);
           allow list, update, delete: if portalAdmin();
-          allow create: if portalMember(classId) && uid == request.auth.uid
+          allow create: if portalQuizEnabled() && portalMember(classId) && uid == request.auth.uid
             && portalLive(classId).runId == runId
             && portalLive(classId).phase == 'lobby'
             && request.resource.data.keys().hasOnly(['joinedAt'])
@@ -472,7 +602,7 @@ service cloud.firestore {
           match /answers/{uid} {
             allow get: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid);
             allow list: if portalAdmin();
-            allow create: if portalMember(classId) && uid == request.auth.uid
+            allow create: if portalQuizEnabled() && portalMember(classId) && uid == request.auth.uid
               && exists(portalParticipant(classId, runId, uid))
               && portalLive(classId).runId == runId
               && portalLive(classId).stepId == stepId
@@ -483,7 +613,8 @@ service cloud.firestore {
               && request.resource.data.choice is int
               && request.resource.data.choice >= 0
               && request.resource.data.choice < portalLive(classId).options.size()
-              && request.resource.data.confidence in ['', 'low','mid','high']
+              && (request.resource.data.confidence == '' || (portalLive(classId).get('confidenceEnabled', false) == true
+                && request.resource.data.confidence in ['low','mid','high']))
               && request.resource.data.submittedAt == request.time;
             allow update, delete: if false;
           }
@@ -491,46 +622,437 @@ service cloud.firestore {
       }
       // Resumos privados; detalhes em documento separado para liberação explícita.
       match /histories/{uid}/{module}/{recordId} {
-        allow get, list: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid);
-        allow write: if portalAdmin() && module in ['quiz','presentations','attendance'];
+        allow get, list: if portalAdmin() || ((portalMember(classId) || (portalEnabled() && portalHistorical(classId))) && uid == request.auth.uid);
+        allow write: if portalAdmin() && module in ['quiz','presentations'];
         match /released/{id} {
           allow get: if portalAdmin() || (
-            portalMember(classId) && uid == request.auth.uid
+            (portalMember(classId) || (portalEnabled() && portalHistorical(classId))) && uid == request.auth.uid
             && get(/databases/$(database)/documents/portalV2Classes/$(classId)/histories/$(uid)/$(module)/$(recordId)).data.detailsReleased == true
           );
           allow list, write: if portalAdmin();
         }
       }
-      // Frequência: configuração/solicitações, sem aceitar auto-presença não validada.
+      // Integration fragment only. Put inside match /portalV2Classes/{classId}.
+      // Replace existing /locations and /attendanceSchedule matches. Do not leave permissive
+      // matches in parallel. In existing generic /histories match, exclude attendance from the
+      // admin write allowance and retain reads. Preserve all other historical paths unchanged.
+      function attEnabled() {
+        let s = get(/databases/$(database)/documents/portalV2Config/current);
+        return s.data.enabled == true && s.data.attendanceCandidate == true;
+      }
+      function attLocationPath(id) {
+        return /databases/$(database)/documents/portalV2Classes/$(classId)/locations/$(id);
+      }
+      function attWindowPath(id) {
+        return /databases/$(database)/documents/portalV2Classes/$(classId)/attendanceSchedule/$(id);
+      }
+      function attResultPath(uid,id) {
+        return /databases/$(database)/documents/portalV2Classes/$(classId)/histories/$(uid)/attendance/$(id);
+      }
+      function attAuditPath(uid,id) {
+        return /databases/$(database)/documents/portalV2Classes/$(classId)/attendanceAudit/$(uid)/changes/$(id);
+      }
+      function attMemberPath(uid) {
+        return /databases/$(database)/documents/portalV2Classes/$(classId)/members/$(uid);
+      }
+      function attVersion(next) {
+        return next is int && ((resource == null && next == 1) ||
+          (resource != null && next == resource.data.get('version',0) + 1));
+      }
+      function attLocData() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['name','latitude','longitude','accuracy','radius','version','updatedAt','updatedBy'])
+          && d.name is string && d.name.size() >= 1 && d.name.size() <= 100
+          && d.latitude is number && d.latitude >= -90 && d.latitude <= 90
+          && d.longitude is number && d.longitude >= -180 && d.longitude <= 180
+          && d.accuracy is number && d.accuracy >= 0
+          && d.radius is number && d.radius >= 1 && d.radius <= 500
+          && attVersion(d.version) && d.updatedAt == request.time && d.updatedBy == request.auth.uid;
+      }
+      function attWindowData(windowId) {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['date','phase','opensAt','closesAt','locationId','cancelled','version','updatedBy','updatedAt'])
+          && d.date is string && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && d.phase in ['start','end'] && windowId == d.date + '-' + d.phase
+          && d.cancelled is bool && d.opensAt is timestamp && d.closesAt is timestamp
+          && d.closesAt > d.opensAt && d.closesAt <= d.opensAt + duration.value(60,'m')
+          && d.locationId is string && d.locationId.matches('[A-Za-z0-9_-]{1,64}') && exists(attLocationPath(d.locationId))
+          && attVersion(d.version) && d.updatedAt == request.time && d.updatedBy == request.auth.uid;
+      }
+      function attResultData(uid,windowId) {
+        let d = request.resource.data;
+        let w = get(attWindowPath(windowId)).data;
+        let a = getAfter(attAuditPath(uid,d.auditId)).data;
+        return d.keys().hasOnly(['state','date','phase','origin','version','auditId','updatedAt'])
+          && exists(attMemberPath(uid))
+          && w.cancelled == false && d.date == w.date && d.phase == w.phase
+          && ((d.state == 'present' && request.time >= w.opensAt) ||
+             (d.state == 'absent' && request.time >= w.closesAt))
+          && d.origin == 'admin' && d.updatedAt == request.time && attVersion(d.version)
+          && d.auditId == windowId + '-' + string(d.version)
+          && !exists(attAuditPath(uid,d.auditId))
+          && a.state == d.state && a.actor == request.auth.uid && a.at == request.time
+          && a.uid == uid && a.windowId == windowId && a.version == d.version
+          && a.previous == (resource == null ? 'unheld' : resource.data.state)
+          && a.previous != a.state;
+      }
       match /locations/{locationId} {
-        allow read, write: if portalAdmin();
+        allow get,list: if portalAdmin() && attEnabled();
+        allow create,update: if portalAdmin() && attEnabled()
+          && locationId.matches('[A-Za-z0-9_-]{1,64}') && attLocData();
       }
       match /attendanceSchedule/{windowId} {
-        allow get: if portalAdmin() || portalMember(classId);
-        allow list, write: if portalAdmin();
+        allow get: if attEnabled() && (portalAdmin() || portalMember(classId));
+        allow list: if portalAdmin() && attEnabled();
+        allow create,update: if portalAdmin() && attEnabled() && attWindowData(windowId);
         match /reviewRequests/{uid} {
-          allow get: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid);
-          allow list, update, delete: if portalAdmin();
-          allow create: if portalMember(classId) && uid == request.auth.uid
-            && exists(/databases/$(database)/documents/portalV2Classes/$(classId)/attendanceSchedule/$(windowId))
+          allow get: if attEnabled() && (portalAdmin() || (portalMember(classId) && uid == request.auth.uid));
+          allow list: if portalAdmin() && attEnabled();
+          allow create: if attEnabled() && portalMember(classId) && uid == request.auth.uid
+            && exists(attWindowPath(windowId)) && get(attWindowPath(windowId)).data.cancelled == false
+            && request.time >= get(attWindowPath(windowId)).data.opensAt
             && request.resource.data.keys().hasOnly(['reason','createdAt'])
-            && request.resource.data.reason is string
-            && request.resource.data.reason.size() > 0
-            && request.resource.data.reason.size() <= 500
-            && request.resource.data.createdAt == request.time;
+            && request.resource.data.reason is string && request.resource.data.reason.size() > 0
+            && request.resource.data.reason.size() <= 500 && request.resource.data.createdAt == request.time;
         }
+      }
+      match /histories/{uid}/attendance/{windowId} {
+        allow create,update: if portalAdmin() && attEnabled() && attResultData(uid,windowId);
+      }
+      match /attendanceAudit/{uid}/changes/{changeId} {
+        allow get,list: if portalAdmin() && attEnabled();
+        allow create: if portalAdmin() && attEnabled()
+          && request.resource.data.keys().hasOnly(['state','reason','previous','windowId','uid','actor','version','at'])
+          && request.resource.data.uid == uid && request.resource.data.actor == request.auth.uid
+          && request.resource.data.at == request.time
+          && request.resource.data.reason is string && request.resource.data.reason.size() > 0
+          && request.resource.data.reason.size() <= 500
+          && getAfter(attResultPath(uid,request.resource.data.windowId)).data.auditId == changeId
+          && getAfter(attResultPath(uid,request.resource.data.windowId)).data.updatedAt == request.time;
       }
     }
     match /portalV2Study/{uid}/sessions/{sessionId} {
-      allow get, list: if googleUser() && request.auth.uid == uid;
+      allow get, list: if googleUser() && request.auth.uid == uid && request.auth.token.email is string;
       allow create: if googleUser() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['unit','concept','rating','createdAt'])
+        && request.resource.data.keys().hasOnly(['unit','concept','rating','createdAt','classId','origin','practicedAt'])
+        && portalVoiceEnabled() && request.resource.data.classId is string && portalMember(request.resource.data.classId)
+        && request.resource.data.origin in ['local-legacy','portal-study']
+        && (!('practicedAt' in request.resource.data) || (request.resource.data.practicedAt is timestamp
+          && request.resource.data.practicedAt <= request.time))
+        && (request.resource.data.origin != 'local-legacy' || !('practicedAt' in request.resource.data))
         && request.resource.data.unit is string && request.resource.data.unit.size() <= 200
         && request.resource.data.concept is string && request.resource.data.concept.size() <= 200
         && request.resource.data.rating in ['review','partial','secure']
         && request.resource.data.createdAt == request.time;
       allow update: if false;
       allow delete: if googleUser() && request.auth.uid == uid;
+    }
+
+    // Insert inside match /databases/{database}/documents, after the shared portal helpers.
+    // This is a module fragment, not a deployable ruleset. Keep the feature disabled until emulator QA.
+    function presentationsEnabled() {
+      let cfg = get(/databases/$(database)/documents/portalV2Config/current).data;
+      return cfg.enabled == true && cfg.presentationsEnabled == true;
+    }
+    function pActivity(c, a) {
+      return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a);
+    }
+    function pTopic(c, a, t) {
+      return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/topics/$(t);
+    }
+    function pClaim(c, a, u) {
+      return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/claims/$(u);
+    }
+    function pReservation(c, a, t) {
+      return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/reservations/$(t);
+    }
+    function pInvite(c, a, i) {
+      return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/invites/$(i);
+    }
+    function pStaff(c, a) {
+      let role = /databases/$(database)/documents/portalV2Classes/$(c)/presentationRoles/$(request.auth.uid);
+      return portalMonitor(c, 'presentations') && exists(role)
+        && get(role).data.active == true && a in get(role).data.activityIds;
+    }
+    function pEligible(c, a) { return portalMember(c) && get(pActivity(c, a)).data.published == true; }
+    function pReservationsOpen(c,a) { return get(pActivity(c,a)).data.get('locked',false) == false; }
+    function pHasSubmission(c,a,t) {
+     return exists(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/submissions/$(t));
+    }
+    function pGroup(c, a) { return get(pActivity(c, a)).data.mode == 'group'; }
+    function pOwnTopic(c, a, t) {
+      return portalMember(c) && get(pClaim(c, a, request.auth.uid)).data.topicId == t;
+    }
+    function pScore(n) { return n is number && n >= 0 && n <= 10; }
+    function pStudentActivity(c, a) {
+      return pEligible(c, a)
+        || (portalMember(c) && exists(pClaim(c, a, request.auth.uid)));
+    }
+    match /portalV2Classes/{c}/presentationRoles/{u} {
+      allow get: if presentationsEnabled() && (portalAdmin() || (googleUser() && u == request.auth.uid));
+      allow list, write: if presentationsEnabled() && portalAdmin();
+    }
+    match /portalV2Classes/{c}/presentationActivities/{a} {
+      allow get, list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a)
+        || (portalMember(c) && resource.data.published == true));
+      allow write: if presentationsEnabled() && portalAdmin();
+      match /topics/{t} {
+        allow read: if presentationsEnabled() && (pStudentActivity(c, a) || portalAdmin() || pStaff(c, a));
+        allow create, delete: if presentationsEnabled() && portalAdmin();
+        allow update: if presentationsEnabled() && (portalAdmin() || (
+          pEligible(c, a) && pReservationsOpen(c,a) && resource.data.taken == false && request.resource.data.taken == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['taken'])
+          && !exists(pClaim(c, a, request.auth.uid))
+          && getAfter(pClaim(c, a, request.auth.uid)).data.topicId == t
+          && getAfter(pClaim(c, a, request.auth.uid)).data.role == 'owner'
+          && getAfter(pReservation(c, a, t)).data.owner == request.auth.uid
+        ));
+      }
+      match /claims/{u} {
+        allow get: if presentationsEnabled() && ((u == request.auth.uid && portalMember(c)) || portalAdmin() || pStaff(c, a));
+        allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a));
+        allow update: if presentationsEnabled() && portalAdmin();
+        allow delete: if presentationsEnabled() && portalAdmin();
+        allow create: if presentationsEnabled() && pEligible(c, a) && pReservationsOpen(c,a) && u == request.auth.uid
+          && request.resource.data.at == request.time
+          && request.resource.data.name == get(portalMembership(c, u)).data.name
+          && request.resource.data.topicId is string
+          && ((request.resource.data.role == 'owner'
+            && request.resource.data.keys().hasOnly(['topicId','role','name','at'])
+            && get(pTopic(c, a, request.resource.data.topicId)).data.taken == false
+            && getAfter(pTopic(c, a, request.resource.data.topicId)).data.taken == true
+            && getAfter(pReservation(c, a, request.resource.data.topicId)).data.owner == u)
+          || (request.resource.data.role == 'member' && pGroup(c, a)
+            && request.resource.data.keys().hasOnly(['topicId','role','name','at','invite'])
+            && request.resource.data.invite is string
+            && get(pInvite(c, a, request.resource.data.invite)).data.used == false
+            && getAfter(pInvite(c, a, request.resource.data.invite)).data.usedBy == u
+            && getAfter(pInvite(c, a, request.resource.data.invite)).data.topicId == request.resource.data.topicId
+            && getAfter(pReservation(c, a, request.resource.data.topicId)).data.lastMember == u
+            && getAfter(pReservation(c, a, request.resource.data.topicId)).data.lastInvite == request.resource.data.invite));
+      }
+      match /reservations/{t} {
+        allow get: if presentationsEnabled() && (pOwnTopic(c, a, t) || portalAdmin() || pStaff(c, a));
+        allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a));
+        allow create: if presentationsEnabled() && pEligible(c, a) && pReservationsOpen(c,a)
+          && request.resource.data.keys().hasOnly(['owner','ownerName','topic','status','count','reservationId','at'])
+          && request.resource.data.owner == request.auth.uid && request.resource.data.at == request.time
+          && request.resource.data.ownerName == get(portalMembership(c, request.auth.uid)).data.name
+          && request.resource.data.status == 'active' && request.resource.data.count == 1
+          && request.resource.data.reservationId is string && request.resource.data.reservationId.size() == 36
+          && request.resource.data.topic == get(pTopic(c, a, t)).data.label
+          && get(pTopic(c, a, t)).data.taken == false && getAfter(pTopic(c, a, t)).data.taken == true
+          && !exists(pClaim(c, a, request.auth.uid))
+          && getAfter(pClaim(c, a, request.auth.uid)).data.topicId == t;
+        allow update: if presentationsEnabled() && (portalAdmin() || (
+          pEligible(c, a) && pReservationsOpen(c,a) && pGroup(c, a) && !pHasSubmission(c,a,t) && resource.data.status == 'active' && resource.data.count < 8
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count','lastInvite','lastMember'])
+          && request.resource.data.count == resource.data.count + 1
+          && request.resource.data.lastMember == request.auth.uid
+          && request.resource.data.lastInvite is string
+          && get(pInvite(c, a, request.resource.data.lastInvite)).data.used == false
+          && getAfter(pInvite(c, a, request.resource.data.lastInvite)).data.usedBy == request.auth.uid
+          && getAfter(pInvite(c, a, request.resource.data.lastInvite)).data.topicId == t
+          && get(pInvite(c, a, request.resource.data.lastInvite)).data.reservationId == resource.data.reservationId
+          && !exists(pClaim(c, a, request.auth.uid))
+          && getAfter(pClaim(c, a, request.auth.uid)).data.topicId == t
+        ));
+        // A cancelled reservation must be archived atomically with an immutable audit event.
+        allow delete: if presentationsEnabled() && portalAdmin();
+      }
+      match /invites/{i} {
+        allow get: if presentationsEnabled() && (portalAdmin()
+          || (pEligible(c, a) && pGroup(c, a) && resource.data.used == false));
+        allow list, delete: if false;
+        allow create: if presentationsEnabled() && pEligible(c, a) && pReservationsOpen(c,a) && pGroup(c, a)
+          && i.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+          && request.resource.data.keys().hasOnly(['topicId','owner','reservationId','used','at'])
+          && request.resource.data.owner == request.auth.uid && request.resource.data.used == false
+          && request.resource.data.at == request.time
+          && pOwnTopic(c, a, request.resource.data.topicId)
+          && !pHasSubmission(c,a,request.resource.data.topicId)
+          && get(pReservation(c, a, request.resource.data.topicId)).data.owner == request.auth.uid
+          && request.resource.data.reservationId == get(pReservation(c, a, request.resource.data.topicId)).data.reservationId
+          && get(pReservation(c, a, request.resource.data.topicId)).data.status == 'active';
+        allow update: if presentationsEnabled() && pEligible(c, a) && pGroup(c, a)
+          && resource.data.used == false && request.resource.data.used == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used','usedBy'])
+          && request.resource.data.usedBy == request.auth.uid
+          && get(pReservation(c, a, resource.data.topicId)).data.owner == resource.data.owner
+          && get(pReservation(c, a, resource.data.topicId)).data.reservationId == resource.data.reservationId
+          && !exists(pClaim(c, a, request.auth.uid))
+          && getAfter(pClaim(c, a, request.auth.uid)).data.topicId == resource.data.topicId
+          && getAfter(pClaim(c, a, request.auth.uid)).data.invite == i
+          && getAfter(pReservation(c, a, resource.data.topicId)).data.lastInvite == i;
+      }
+      match /submissions/{t} {
+        allow get: if presentationsEnabled() && (pOwnTopic(c, a, t) || portalAdmin() || pStaff(c, a));
+        allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a));
+        allow create: if presentationsEnabled() && pEligible(c, a) && pOwnTopic(c, a, t)
+          && get(pReservation(c, a, t)).data.status == 'active'
+          && get(pActivity(c, a)).data.kind == 'delivery'
+          && get(pActivity(c, a)).data.deadline is timestamp
+          && request.time < get(pActivity(c, a)).data.deadline
+          && request.resource.data.keys().hasOnly(['destination','format','link','reference','submittedBy','submittedAt'])
+          && request.resource.data.submittedBy == request.auth.uid && request.resource.data.submittedAt == request.time
+          && request.resource.data.format in ['pdf','link']
+          && (get(pActivity(c, a)).data.format == 'both' || request.resource.data.format == get(pActivity(c, a)).data.format)
+          && request.resource.data.link is string && request.resource.data.reference is string
+          && ((request.resource.data.destination == 'sigaa' && request.resource.data.link == ''
+            && request.resource.data.reference.size() > 0 && request.resource.data.reference.size() <= 240)
+          || (request.resource.data.destination == 'drive' && request.resource.data.reference == ''
+            && request.resource.data.link.size() <= 2048
+            && request.resource.data.link.matches('^https://(drive[.]google[.]com|docs[.]google[.]com|sigaa[.]sig[.]ufal[.]br|sigaa[.]ufal[.]br)/[^ ]+$')));
+        allow update, delete: if false;
+      }
+      match /reviews/{t} {
+        allow read: if presentationsEnabled() && (portalAdmin() || pStaff(c, a));
+        allow create, update: if presentationsEnabled() && (portalAdmin() || (
+          pStaff(c, a) && (request.method == 'create' || resource.data.confirmed == false)
+          && request.resource.data.keys().hasOnly(['grade','note','reviewedBy','reviewedAt','confirmed'])
+          && pScore(request.resource.data.grade) && request.resource.data.note is string
+          && request.resource.data.note.size() <= 3000 && request.resource.data.confirmed == false
+          && request.resource.data.reviewedAt == request.time && request.resource.data.reviewedBy == request.auth.uid
+          && exists(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/submissions/$(t))
+        ));
+        allow delete: if false;
+      }
+      match /audit/{id} {
+        allow read: if presentationsEnabled() && portalAdmin();
+        allow create: if presentationsEnabled() && portalAdmin()
+          && request.resource.data.author == request.auth.uid && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+    }
+    match /portalV2Classes/{c}/presentationLive/{view} {
+      allow get: if presentationsEnabled() && (portalAdmin() || (
+        (view == 'projection' && portalProjector(c)) || (view == 'current' && portalMember(c))));
+      allow create: if presentationsEnabled() && portalAdmin() && view in ['current','projection'];
+      allow update: if presentationsEnabled() && portalAdmin() && view in ['current','projection']
+        && (request.resource.data.get('transition','') != 'expire'
+          || (resource.data.phase == 'present' && request.time >= resource.data.openedAt + duration.value(resource.data.seconds,'s'))
+          || (resource.data.phase == 'rating' && request.time >= resource.data.openedAt + duration.value(resource.data.ratingSeconds,'s')));
+      allow delete: if false;
+    }
+    match /portalV2Classes/{c}/presentationSessions/{s} {
+      allow read, create: if presentationsEnabled() && portalAdmin();
+      allow update, delete: if false;
+    }
+    match /portalV2Classes/{c}/presentationRounds/{r} {
+      allow read, create: if presentationsEnabled() && portalAdmin();
+      allow update, delete: if false;
+      match /votes/{u} {
+        function activeVote() {
+          let d = get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationLive/current).data;
+          let round = get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationRounds/$(r)).data;
+          return d.phase == 'rating' && d.peer == true && d.activityId == round.activityId
+            && d.roundId == r && d.sessionId == round.sessionId && d.topicId == round.topicId
+            && request.time >= round.openedAt && request.time < round.openedAt + duration.value(round.seconds,'s')
+            && get(pActivity(c, round.activityId)).data.published == true
+            && (!exists(pClaim(c, round.activityId, request.auth.uid))
+              || get(pClaim(c, round.activityId, request.auth.uid)).data.topicId != round.topicId);
+        }
+        allow get: if presentationsEnabled() && (portalAdmin() || (portalMember(c) && u == request.auth.uid));
+        allow list: if presentationsEnabled() && portalAdmin();
+        allow create: if presentationsEnabled() && portalMember(c) && u == request.auth.uid && activeVote()
+          && request.resource.data.keys().hasOnly(['score','at']) && request.resource.data.score is int
+          && pScore(request.resource.data.score) && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // Inserir dentro de match /databases/{database}/documents; depende dos helpers do portal.
+    function courseEnabled() {
+      return portalEnabled() && get(/databases/$(database)/documents/portalV2Config/current).data.get('courseLessonsEnabled', false) == true;
+    }
+    function courseClass(classId) {
+      return get(/databases/$(database)/documents/portalV2Classes/$(classId)).data;
+    }
+    function courseId(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{1,80}$');
+    }
+    function courseMetadata(d) {
+      return d.term is string && d.term.matches('^[0-9]{4}[.][12]$')
+        && courseId(d.lessonId)
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.state in ['prevista','ministrada','pendente']
+        && d.unit is string && d.unit.size() > 0 && d.unit.size() <= 120
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 180
+        && d.description is string && d.description.size() <= 2500
+        && (d.state == 'ministrada' ? d.description.size() > 0 : d.description == '')
+        && d.readings is list && d.readings.size() <= 10
+        && d.pdfId is string
+        && (d.pdfId == '' || (d.state == 'ministrada' && d.pdfId.matches('^[A-Za-z0-9_-]{20,120}$')))
+        && d.revision is int && d.revision > 0;
+    }
+    function courseDraftWrite(term, draftId) {
+      let d = request.resource.data;
+      let rev = string(d.revision);
+      return d.keys().hasOnly(['term','lessonId','scope','date','state','unit','title','description','readings','pdfId','originalId','completedTime','revision','updatedAt','updatedBy'])
+        && courseMetadata(d) && term == d.term && courseId(d.scope)
+        && draftId == d.scope + ':' + d.lessonId
+        && (d.scope == 'TODAS' || (courseClass(d.scope).term == term && courseClass(d.scope).get('status','active') == 'active'))
+        && d.originalId is string && (d.originalId == '' || d.originalId.matches('^[A-Za-z0-9_-]{20,120}$'))
+        && d.completedTime is string && (d.completedTime == '' || d.completedTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
+        && d.updatedAt == request.time && d.updatedBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/portalV2CourseOffers/$(term)/drafts/$(draftId)/versions/$(rev)).data == d;
+    }
+    match /portalV2CourseOffers/{term}/drafts/{draftId} {
+      allow get, list: if courseEnabled() && portalAdmin();
+      allow create: if courseEnabled() && portalAdmin() && request.resource.data.revision == 1 && courseDraftWrite(term, draftId);
+      allow update: if courseEnabled() && portalAdmin()
+        && request.resource.data.revision == resource.data.revision + 1 && courseDraftWrite(term, draftId);
+      allow delete: if false;
+      match /versions/{rev} {
+        allow get, list: if courseEnabled() && portalAdmin();
+        allow create: if courseEnabled() && portalAdmin()
+          && rev == string(request.resource.data.revision) && request.resource.data.updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/portalV2CourseOffers/$(term)/drafts/$(draftId)).data == request.resource.data;
+        allow update, delete: if false;
+      }
+    }
+    function courseLocalEnd(day, clock) {
+      return timestamp.date(int(day[0:4]), int(day[5:7]), int(day[8:10]))
+        + duration.value(180 + int(clock[0:2]) * 60 + int(clock[3:5]), 'm');
+    }
+    function coursePublication(classId, lessonId) {
+      let d = request.resource.data;
+      let term = d.term;
+      let draftId = d.sourceScope + ':' + lessonId;
+      let draft = get(/databases/$(database)/documents/portalV2CourseOffers/$(term)/drafts/$(draftId)).data;
+      let rev = string(d.revision);
+      return d.keys().hasOnly(['term','lessonId','sourceScope','date','state','unit','title','description','readings','pdfId','downloadVerified','availableAt','revision','draftRevision','publishedAt'])
+        && courseMetadata(d) && d.lessonId == lessonId && term == courseClass(classId).term
+        && courseClass(classId).get('status','active') == 'active'
+        && d.sourceScope in ['TODAS',classId]
+        && d.draftRevision == draft.revision && d.date == draft.date && d.state == draft.state
+        && d.unit == draft.unit && d.title == draft.title && d.description == draft.description
+        && d.readings == draft.readings && d.pdfId == draft.pdfId
+        && (d.state != 'ministrada' || draft.completedTime != '')
+        && d.downloadVerified == (d.pdfId != '')
+        && d.availableAt is timestamp
+        && d.availableAt == courseLocalEnd(d.date, d.state == 'ministrada' ? draft.completedTime : '00:00')
+        && d.availableAt <= request.time
+        && d.publishedAt == request.time
+        && getAfter(/databases/$(database)/documents/portalV2Classes/$(classId)/courseLessons/$(lessonId)/versions/$(rev)).data == d;
+    }
+    match /portalV2Classes/{classId}/courseLessons/{lessonId} {
+      allow get, list: if courseEnabled() && (portalAdmin() || portalMember(classId)
+        || (courseClass(classId).get('status','active') == 'archived' && portalHistorical(classId)));
+      allow create: if courseEnabled() && portalAdmin() && request.resource.data.revision == 1
+        && coursePublication(classId, lessonId);
+      allow update: if courseEnabled() && portalAdmin()
+        && request.resource.data.revision == resource.data.revision + 1
+        && !(resource.data.sourceScope == classId && request.resource.data.sourceScope == 'TODAS')
+        && coursePublication(classId, lessonId);
+      allow delete: if false;
+      match /versions/{rev} {
+        allow get, list: if courseEnabled() && portalAdmin();
+        allow create: if courseEnabled() && portalAdmin()
+          && rev == string(request.resource.data.revision) && request.resource.data.publishedAt == request.time
+          && getAfter(/databases/$(database)/documents/portalV2Classes/$(classId)/courseLessons/$(lessonId)).data == request.resource.data;
+        allow update, delete: if false;
+      }
     }
 
   }

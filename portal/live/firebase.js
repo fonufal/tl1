@@ -1,8 +1,9 @@
 // Integration pilot. No production deployment implicit.
 import {initializeApp,getApps,getApp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
-import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,setDoc,updateDoc,runTransaction,writeBatch,serverTimestamp,onSnapshot} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,setDoc,updateDoc,runTransaction,writeBatch,serverTimestamp,onSnapshot,Timestamp,query,orderBy,limit} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {FIREBASE_CONFIG} from '../../apresentacoes/firebase-config.js';
+import {parseRoster,previewRoster,normalizeEmail,classifyRosterRow} from './roster.mjs';
 import {validateActivity,publicQuestion,aggregate,summarizeOwn} from './core.mjs';
 const app=getApps().length?getApp():initializeApp(FIREBASE_CONFIG);
 export const auth=getAuth(app),db=getFirestore(app);
@@ -11,40 +12,68 @@ const coll=(id,...path)=>collection(db,'portalV2Classes',id,...path);
 const current=id=>cls(id,'quizLive','current');
 const run=(id,r)=>cls(id,'quizRuns',r);
 const member=(id,uid)=>cls(id,'members',uid);
+const rosterIndex=(term,email)=>doc(db,'portalV2Offers',term,'emailAssignments',email);
+const validKey=s=>typeof s==='string'&&s.length>0&&s.length<=120&&!s.includes('/')&&s!=='.'&&s!=='..';
+const activeClass=c=>c&&(!c.status||c.status==='active');
+const noAccess=()=>Object.assign(Error('Esta conta não tem acesso ao portal. Troque de conta ou consulte o professor.'),{code:'portal/not-allowed'});
 const user=()=>{if(!auth.currentUser)throw Error('Faça login.');return auth.currentUser};
 export const watchAuth=callback=>onAuthStateChanged(auth,callback);
-export const login=()=>signInWithPopup(auth,new GoogleAuthProvider());
+export const login=()=>{const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});return signInWithPopup(auth,provider)};
 export const logout=()=>signOut(auth);
 export async function context(){
- const u=user(),token=await u.getIdTokenResult(true),email=(u.email||'').toLowerCase();
- if(!u.emailVerified||token.signInProvider!=='google.com')throw Error('Use uma conta Google verificada.');
- const admin=(await getDocFromServer(doc(db,'admins',u.uid))).data()?.active===true;
- if(!admin&&!/^[^@]+@([a-z0-9-]+\.)*ufal\.br$/.test(email))throw Error('Use o e-mail institucional da UFAL.');
- const cfg=await getDocFromServer(doc(db,'portalV2Config','current'));
- if(!cfg.exists()||cfg.data().enabled!==true)throw Error('A integração ainda não foi habilitada pelo professor.');
- const ids=cfg.data().classIds;if(!Array.isArray(ids)||ids.length>30)throw Error('Configuração de turmas inválida.');
+ const u=user(), token=await u.getIdTokenResult(true), email=normalizeEmail(token.claims.email);
+ if(!email||u.emailVerified!==true||token.claims.email_verified!==true||token.signInProvider!=='google.com')throw Error('Use uma conta Google verificada.');
+ const [adminSnap,cfg]=await Promise.all([getDocFromServer(doc(db,'admins',u.uid)),getDocFromServer(doc(db,'portalV2Config','current'))]);
+ const admin=adminSnap.data()?.active===true;
+ if(!cfg.exists()||cfg.data().enabled!==true)throw Error('O acesso ao portal ainda não está disponível.');
+ const config=cfg.data(),ids=config.classIds,term=config.activeTerm;
+ if(!Array.isArray(ids)||ids.length>30||ids.some(id=>!validKey(id))||new Set(ids).size!==ids.length)throw Error('Configuração de turmas inválida.');
  const classes=[];
- for(const id of ids){
-  if(typeof id!=='string'||!id)continue;
-  if(admin){const c=await getDocFromServer(cls(id));if(c.exists())classes.push({id,...c.data()});continue}
-  const e=await getDocFromServer(cls(id,'eligibleEmails',email));if(!e.exists()||e.data().active!==true)continue;
-  const mem=await getDocFromServer(member(id,u.uid));
-  if(!mem.exists()||mem.data().email!==email||e.data().uid!==u.uid){
-   if(e.data().uid&&e.data().uid!==u.uid)continue;
-   await runTransaction(db,async tx=>{
-    const er=cls(id,'eligibleEmails',email),mr=member(id,u.uid),en=await tx.get(er),me=await tx.get(mr);
-    if(!en.exists()||en.data().active!==true||(en.data().uid&&en.data().uid!==u.uid))throw Error('Matrícula não autorizada.');
-    if(me.exists()&&en.data().uid===u.uid)return;
-    if(me.exists())throw Error('Vínculo inconsistente; procure o professor.');
-    tx.update(er,{uid:u.uid,boundAt:serverTimestamp()});
-    tx.set(mr,{name:en.data().name,email,boundAt:serverTimestamp()});
-   });
-  }
-  const confirmed=await getDocFromServer(member(id,u.uid)),c=await getDocFromServer(cls(id));
-  if(c.exists()&&confirmed.exists())classes.push({id,...c.data(),name:confirmed.data().name});
+ if(admin){
+  for(const id of ids){const c=await getDocFromServer(cls(id));if(c.exists())classes.push({id,...c.data(),role:'admin',scopes:[],canProject:true})}
+  return {uid:u.uid,admin,classes,email,config,mainClassId:classes.find(c=>c.status!=='archived')?.id??classes[0]?.id??null,activeClassId:null,isStudent:false};
  }
- if(!admin&&!classes.length)throw Error('Nenhuma matrícula ativa encontrada. Procure a monitoria.');
- return {uid:u.uid,admin,classes,email};
+ const assignment=validKey(term)?(await getDocFromServer(rosterIndex(term,email))).data():null;
+ const activeClassId=assignment?.active===true&&ids.includes(assignment.classId)?assignment.classId:null;
+ const inbox=await Promise.all(ids.map(async id=>{
+  const [grant,own]=await Promise.all([getDocFromServer(cls(id,'roles',u.uid)),getDocFromServer(member(id,u.uid))]);
+  return {id,grant:grant.data(),own:own.data()};
+ }));
+ let student=null;
+ for(const {id,grant,own} of inbox){
+  if(grant?.active===true&&grant.email===email&&['monitor','projector'].includes(grant.role)){
+   const scopes=Array.isArray(grant.scopes)?grant.scopes.filter(x=>['presentations','attendance','quiz'].includes(x)):[];
+   if(grant.role==='projector'||scopes.length){
+    const c=await getDocFromServer(cls(id));if(c.exists())classes.push({id,...c.data(),role:grant.role,scopes,canProject:grant.role==='projector'});
+    continue;
+   }
+  }
+  if(id===activeClassId){
+   const er=cls(id,'eligibleEmails',email),mr=member(id,u.uid),key=rosterIndex(term,email);
+   await runTransaction(db,async tx=>{
+    const [i,en,me]=await Promise.all([tx.get(key),tx.get(er),tx.get(mr)]);
+    if(i.data()?.active!==true||i.data().classId!==id||en.data()?.active!==true||(en.data().uid&&en.data().uid!==u.uid))throw noAccess();
+    if(me.exists()&&(me.data().email!==email||en.data().uid!==u.uid))throw noAccess();
+    if(!me.exists()){
+     tx.update(er,{uid:u.uid,boundAt:serverTimestamp()});
+     tx.set(mr,{name:en.data().name??'',email,boundAt:serverTimestamp()});
+    }
+   });
+   const [confirmed,c,en]=await Promise.all([getDocFromServer(mr),getDocFromServer(cls(id)),getDocFromServer(er)]);
+   if(!c.exists()||c.data().term!==term||!activeClass(c.data())||confirmed.data()?.email!==email||en.data()?.uid!==u.uid)throw noAccess();
+   const names=[en.data().name,confirmed.data().name,u.displayName];
+   const name=names.find(x=>typeof x==='string'&&x.trim())?.trim().slice(0,120)||'';
+   student={id,...c.data(),role:'student',scopes:[],canProject:false,name};
+   continue;
+  }
+  if(own?.email===email&&own.historicalAccess===true){
+   const c=await getDocFromServer(cls(id));
+   if(c.exists()&&c.data().status==='archived')classes.push({id,...c.data(),role:'historical',scopes:[],canProject:false});
+  }
+ }
+ if(student)classes.unshift(student);
+ if(!classes.length)throw noAccess();
+ return {uid:u.uid,admin,classes,email,config,activeClassId:student?.id??null,mainClassId:student?.id??classes.find(c=>['monitor','projector'].includes(c.role))?.id??classes[0]?.id??null,isStudent:Boolean(student)};
 }
 export function watchLive(classId,next,error){return onSnapshot(current(classId),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache||s.metadata.hasPendingWrites){next(null,true);return}next(s.exists()?s.data():null,false)},error)}
 export async function saveDraft(pkg,seconds=90,scope='TODAS'){
@@ -119,8 +148,158 @@ export async function saveLocation(classId,id,{name,latitude,longitude,accuracy,
  if(!name?.trim()||!Number.isFinite(latitude)||Math.abs(latitude)>90||!Number.isFinite(longitude)||Math.abs(longitude)>180||!Number.isFinite(accuracy)||accuracy<0||!Number.isFinite(radius)||radius<=accuracy)throw Error('Localização ou precisão insuficiente.');
  await setDoc(cls(classId,'locations',id),{name:name.trim(),latitude,longitude,accuracy,radius,updatedAt:serverTimestamp(),updatedBy:user().uid});
 }
-export async function saveStudySession({id,unit,concept,rating}){
- const u=user();if(!id||id.includes('/')||!['review','partial','secure'].includes(rating))throw Error('Sessão inválida.');const ref=doc(db,'portalV2Study',u.uid,'sessions',id);const existing=await getDocFromServer(ref);if(!existing.exists())await setDoc(ref,{unit,concept,rating,createdAt:serverTimestamp()});return (await getDocFromServer(ref)).exists();
+export async function saveStudySession({id,unit,concept,rating,origin='portal-study',practicedAt}){
+ const u=user();
+ if(typeof id!=='string'||!id||id.includes('/')||!['review','partial','secure'].includes(rating)||!['local-legacy','portal-study'].includes(origin))throw Error('Sessão inválida.');
+ if([unit,concept].some(x=>typeof x!=='string'||!x.trim()||x.length>200))throw Error('Conceito ou unidade inválidos.');
+ if(practicedAt!==undefined&&(origin==='local-legacy'||!Number.isSafeInteger(practicedAt)||practicedAt<=0||practicedAt>Date.now()))throw Error('Data de prática inválida.');
+ const {classes,config}=await context(),classId=config.voiceStudyEnabled===true&&classes.find(c=>c.role==='student')?.id;
+ if(!classId)throw Error('Não há matrícula ativa para sincronizar este estudo.');
+ const ref=doc(db,'portalV2Study',u.uid,'sessions',id);
+ await runTransaction(db,async tx=>{
+  const s=await tx.get(ref);
+  if(s.exists()){
+   const old=s.data();
+   if(old.unit!==unit||old.concept!==concept||old.rating!==rating)throw Error('Registro existente não corresponde à sessão.');
+   return;
+  }
+  tx.set(ref,{unit,concept,rating,origin,classId,createdAt:serverTimestamp(),...(practicedAt===undefined?{}:{practicedAt:Timestamp.fromMillis(practicedAt)})});
+ });
+ return (await getDocFromServer(ref)).exists();
+}
+async function rosterClassContext(classId,writable=false){
+ const ctx=await context(), selected=ctx.classes.find(c=>c.id===classId);
+ if(!ctx.admin||!selected||!validKey(selected.term))throw Error('Selecione uma oferta e turma válidas.');
+ if(writable&&(!activeClass(selected)||ctx.config.activeTerm!==selected.term))throw Error('Selecione uma turma ativa da oferta vigente.');
+ return {ctx,selected,peers:ctx.classes.filter(c=>c.term===selected.term&&activeClass(c)).map(c=>c.id)};
+}
+async function lockedPeers(tx,ctx,term){
+ const snaps=await Promise.all(ctx.config.classIds.map(id=>tx.get(cls(id))));
+ return snaps.filter(s=>s.exists()&&activeClass(s.data())&&s.data().term===term).map(s=>s.id);
+}
+async function rosterRowState(read,term,peers,classId,row){
+ const [index,...snaps]=await Promise.all([read(rosterIndex(term,row.email)),...peers.map(id=>read(cls(id,'eligibleEmails',row.email)))]);
+ return {index:index.data(),docs:new Map(snaps.map((s,i)=>[peers[i],s.data()]))};
+}
+async function getRosterChanges(read,term,peers,classId,rows){
+ const results=await Promise.all(rows.map(async row=>{
+  const {index,docs}=await rosterRowState(read,term,peers,classId,row);
+  return {row,...classifyRosterRow(row,classId,index,docs)};
+ }));
+ return results;
+}
+export async function inspectRoster(classId,raw){
+ const {selected,peers}=await rosterClassContext(classId,true),parsed=previewRoster(raw);
+ if(parsed.rows.length>25)return {total:parsed.total,newCount:0,indexCount:0,unchanged:0,tooLarge:true,invalid:parsed.invalid,duplicates:parsed.duplicates,conflicts:parsed.conflicts};
+ const results=await getRosterChanges(getDocFromServer,selected.term,peers,classId,parsed.rows);
+ return {total:parsed.total,newCount:results.filter(r=>r.state==='add').length,indexCount:results.filter(r=>r.state==='index').length,unchanged:results.filter(r=>r.state==='same').length,invalid:parsed.invalid,duplicates:parsed.duplicates,conflicts:[...parsed.conflicts,...results.filter(r=>r.state==='conflict').map(r=>({line:r.row.line,reason:r.reason,classIds:r.classIds??[]}))],tooLarge:false};
+}
+function auditRef(term){return doc(collection(db,'portalV2Offers',term,'rosterAudit'))}
+function audit(tx,term,by,email,action,from,to){
+ tx.set(auditRef(term),{by,email,action,from:from??null,to:to??null,at:serverTimestamp()});
+}
+export async function addRoster(classId,raw){
+ const {ctx,selected}=await rosterClassContext(classId,true),rows=parseRoster(raw);
+ if(rows.length>25)throw Error('Divida a lista em lotes de até 25 e-mails únicos.');
+ const term=selected.term;
+ const outcome=await runTransaction(db,async tx=>{
+  const [actual,cfg]=await Promise.all([tx.get(cls(classId)),tx.get(doc(db,'portalV2Config','current'))]);
+  if(!actual.exists()||!activeClass(actual.data())||actual.data().term!==term||cfg.data()?.activeTerm!==term)throw Error('Turma indisponível.');
+  if(JSON.stringify(cfg.data().classIds)!==JSON.stringify(ctx.config.classIds))throw Error('Turmas alteradas; confira a lista novamente.');
+  const ids=await lockedPeers(tx,ctx,term);
+  const results=await getRosterChanges(ref=>tx.get(ref),term,ids,classId,rows);
+  if(results.some(r=>r.state==='conflict'))throw Error('A lista mudou ou contém conflito. Nada foi gravado; confira novamente.');
+  for(const {row,state} of results){
+   if(state==='same')continue;
+   const ref=cls(classId,'eligibleEmails',row.email);
+   if(state==='add')tx.set(ref,{name:row.name,registration:row.registration,active:true,uid:'',importedAt:serverTimestamp(),importedBy:ctx.uid});
+   tx.set(rosterIndex(term,row.email),{classId,active:true,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
+   audit(tx,term,ctx.uid,row.email,state==='index'?'index':'add',null,classId);
+  }
+  return {added:results.filter(r=>r.state==='add').length,indexed:results.filter(r=>r.state==='index').length,unchanged:results.filter(r=>r.state==='same').length};
+ });
+ return outcome;
+}
+export async function listRoster(classId){
+ const {ctx,selected,peers}=await rosterClassContext(classId);
+ const snapshot=await getDocsFromServer(coll(classId,'eligibleEmails'));
+ const records=snapshot.docs.map(s=>{
+  const x=s.data();return {email:s.id,name:x.name??'',registration:x.registration??'',active:x.active===true};
+ });
+ if(activeClass(selected)&&selected.term===ctx.config.activeTerm){
+  const active=records.filter(x=>x.active);
+  for(let i=0;i<active.length;i+=25){
+   const results=await getRosterChanges(getDocFromServer,selected.term,peers,classId,active.slice(i,i+25));
+   for(const x of results){
+    x.row.issue=x.reason??(x.state==='index'?'Falta índice de acesso. Confira este mesmo e-mail no cadastro para regularizar.':'');
+    x.row.conflictingClasses=x.classIds??[];
+   }
+  }
+ }
+ records.sort((a,b)=>a.email.localeCompare(b.email,'pt-BR'));
+ return records;
+}
+export async function manageRoster(classId,email,change){
+ const {ctx,selected,peers}=await rosterClassContext(classId,true),term=selected.term;
+ const exact=normalizeEmail(email);if(!exact||!['edit','revoke','transfer','reactivate'].includes(change?.action))throw Error('Operação de cadastro inválida.');
+ const {action}=change,to=action==='transfer'?change.to:classId;
+ if(!peers.includes(to)||(action==='transfer'&&to===classId))throw Error('A transferência exige outra turma ativa da mesma oferta.');
+ let editing;
+ if(action==='edit')editing=parseRoster(JSON.stringify([{email:exact,name:change.name,registration:change.registration}]))[0];
+ await runTransaction(db,async tx=>{
+  const refs={index:rosterIndex(term,exact),source:cls(classId,'eligibleEmails',exact),target:cls(to,'eligibleEmails',exact)};
+  const [cfg,sourceClass,targetClass]=await Promise.all([tx.get(doc(db,'portalV2Config','current')),tx.get(cls(classId)),tx.get(cls(to))]);
+  if(cfg.data()?.activeTerm!==term||!sourceClass.exists()||!targetClass.exists()||!activeClass(sourceClass.data())||!activeClass(targetClass.data())||sourceClass.data().term!==term||targetClass.data().term!==term||JSON.stringify(cfg.data().classIds)!==JSON.stringify(ctx.config.classIds))throw Error('Ofertas ou turmas alteradas; confira novamente.');
+  const ids=await lockedPeers(tx,ctx,term);
+  const {index,docs}=await rosterRowState(ref=>tx.get(ref),term,ids,classId,{email:exact});
+  const source=docs.get(classId),target=docs.get(to);
+  if(!source)throw Error('Endereço não consta desta turma.');
+  const other=[...docs].filter(([id,value])=>id!==classId&&value?.active===true);
+  if(action==='edit'){
+   if((source.name??'')===editing.name&&(source.registration??'')===editing.registration)return;
+   tx.update(refs.source,{name:editing.name,registration:editing.registration,editedAt:serverTimestamp(),editedBy:ctx.uid});
+   audit(tx,term,ctx.uid,exact,'edit',classId,classId);return;
+  }
+  if(action==='revoke'){
+   if(source.active!==true)return;
+   tx.update(refs.source,{active:false,revokedAt:serverTimestamp(),revokedBy:ctx.uid});
+   if(!index||index.classId===classId)tx.set(refs.index,{classId,active:false,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
+   audit(tx,term,ctx.uid,exact,'revoke',classId,null);return;
+  }
+  if(other.length||(index?.active===true&&index.classId!==classId))throw Error('Endereço vinculado a outra turma. Revise o conflito antes de prosseguir.');
+  if(action==='reactivate'){
+   if(source.active===true&&index?.active===true)return;
+   tx.update(refs.source,{active:true,reinstatedAt:serverTimestamp(),reinstatedBy:ctx.uid});
+   tx.set(refs.index,{classId,active:true,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
+   audit(tx,term,ctx.uid,exact,'reactivate',null,classId);return;
+  }
+  if(source.active!==true||target?.active===true)throw Error('Não há uma origem ativa inequívoca.');
+  const uid=source.uid??'';
+  if(uid&&!validKey(uid))throw Error('Identidade de origem inconsistente. Verifique os registros sem os apagar.');
+  if(target?.uid&&target.uid!==uid)throw Error('A turma de destino possui outro UID anterior. Verifique antes de transferir.');
+  if(target&&['name','registration'].some(key=>source[key]&&target[key]&&source[key]!==target[key]))throw Error('Metadados anteriores diferentes no destino. Revise o cadastro antes da transferência.');
+  if(uid){
+   const origin=(await tx.get(member(classId,uid))).data(), dest=await tx.get(member(to,uid));
+   if(origin?.email!==exact||(dest.exists()&&dest.data().email!==exact))throw Error('A titularidade anterior precisa ser confirmada antes da transferência.');
+   if(!dest.exists())tx.set(member(to,uid),{email:exact,name:source.name??'',boundAt:serverTimestamp(),transferredFrom:classId});
+  }
+  tx.update(refs.source,{active:false,transferredTo:to,transferredAt:serverTimestamp(),transferredBy:ctx.uid});
+  tx.set(refs.target,{name:source.name||target?.name||'',registration:source.registration||target?.registration||'',active:true,uid,transferredFrom:classId,transferredAt:serverTimestamp(),transferredBy:ctx.uid},{merge:true});
+  tx.set(refs.index,{classId:to,active:true,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
+  audit(tx,term,ctx.uid,exact,'transfer',classId,to);
+ });
+ return true;
+}
+export async function publishedNotices(classId){
+ return (await getDocsFromServer(query(coll(classId,'publishedNotices'),orderBy('publishedAt','desc'),limit(20)))).docs.map(x=>({id:x.id,...x.data()}));
+}
+export async function publishNotice(classIds,title,body){
+ const ctx=await context();
+ if(!ctx.admin||!Array.isArray(classIds)||!classIds.length||classIds.some(id=>!ctx.classes.some(c=>c.id===id&&c.status!=='archived')))throw Error('Selecione apenas turmas vigentes.');
+ title=title.trim();body=body.trim();if(!title||title.length>160||!body||body.length>6000)throw Error('Aviso incompleto ou acima do limite.');
+ const b=writeBatch(db);
+ for(const id of new Set(classIds))b.set(doc(coll(id,'publishedNotices')),{title,body,publishedAt:serverTimestamp()});
+ await b.commit();
 }
 export async function ownStudy(){return (await getDocsFromServer(collection(db,'portalV2Study',user().uid,'sessions'))).docs.map(x=>({id:x.id,...x.data()}))}
 export async function requestAttendanceReview(classId,windowId,reason){

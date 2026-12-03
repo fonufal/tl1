@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {flushQueue,legacySessions,practiceSession,queue} from '../voice-study.mjs';
+import {flushQueue,legacySessions,practiceSession,queue,isVoicePilotPath,voiceStorageKey} from '../voice-study.mjs';
 
 const concepts=new Map([['signo','u1'],['sistema','u1']]);
 function memory(){
@@ -46,4 +46,20 @@ test('sign-out/account switch stops uploads and prevents stale confirmation alte
  assert.equal(await flushQueue(a,()=>current,async()=>{calls++;current=false;return true}),0);
  assert.equal(calls,1);assert.equal(a.rows().length,2);
  assert.equal(await flushQueue(a,()=>false,async()=>{throw Error('must not upload')}),0);
+});
+
+test('pilot namespace requires the exact reserved path component',()=>{
+ for(const url of ['/_piloto-tl1/voz-alta-preview.html','/tl1/_piloto-tl1/voz-alta-preview.html'])assert.equal(isVoicePilotPath(url),true);
+ for(const url of ['/tl1/voz-alta-preview.html','/tl1/prefix_piloto-tl1/voz-alta-preview.html','/tl1/_piloto-tl1-old/voice.html','/normal?preview=/_piloto-tl1'])assert.equal(isVoicePilotPath(new URL(url,'https://fixture.test').pathname),false);
+ assert.equal(voiceStorageKey('tl1-voice-consent-v2:','production'),'tl1-voice-consent-v2:');
+ assert.equal(voiceStorageKey('tl1-voice-consent-v2:','pilot'),'tl1-pilot:tl1-voice-consent-v2:');
+});
+test('same UID and stable ID can have independently pending normal and pilot sessions',async()=>{
+ const storage=memory(),a=queue(storage,'uid-A',concepts),b=queue(storage,'uid-A',concepts,'pilot');
+ a.save(newRow());
+ assert.deepEqual(b.rows(),[]);
+ b.save({...newRow(),rating:'review'});
+ await flushQueue(b,()=>true,async value=>value.rating==='review');
+ assert.deepEqual(a.rows(),[newRow()]);
+ assert.deepEqual(b.rows(),[]);
 });

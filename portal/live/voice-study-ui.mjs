@@ -1,4 +1,4 @@
-import {flushQueue,legacySessions,practiceSession,queue,ratingLabels} from './voice-study.mjs';
+import {flushQueue,legacySessions,practiceSession,queue,ratingLabels,isVoicePilotPath,voiceStorageKey} from './voice-study.mjs';
 
 const $=id=>document.getElementById(id);
 const signIn=$('study-signin'),signOut=$('study-signout'),opt=$('study-sync-opt'),
@@ -8,15 +8,16 @@ const bridge=window.TL1VoiceStudy;
 const records=new Map(window.TL1_CONCEPTS.map(x=>[x.id,x]));
 const units=new Map([...records].map(([id,c])=>[id,c.unit]));
 const storage=localStorage;
-const key=kind=>uid=>'tl1-voice-'+kind+'-v2:'+encodeURIComponent(uid);
-const consent=key('consent'),imported=key('imported'),claim='tl1-voice-legacy-claim-v2';
+const pilot=isVoicePilotPath(location.pathname),namespace=pilot?'pilot':'production';
+const key=kind=>uid=>voiceStorageKey('tl1-voice-'+kind+'-v2:',namespace)+encodeURIComponent(uid);
+const consent=key('consent'),imported=key('imported'),claim=voiceStorageKey('tl1-voice-legacy-claim-v2',namespace);
 const dateFormat=new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeZone:'America/Maceio'});
-let api,active=null,epoch=0,work=null;
+let api,active=null,epoch=0,work=null,cutoff=null;
 function say(message){status.textContent=message}
 function read(key){try{return storage.getItem(key)}catch{return null}}
 function live(session){return active===session&&api.auth.currentUser?.uid===session.uid}
 function reset(){
- epoch++;active=null;work=null;bridge.useAccount(null);
+ epoch++;active=null;work=null;clearTimeout(cutoff);cutoff=null;bridge.useAccount(null);
  opt.hidden=importOld.hidden=retry.hidden=history.hidden=true;list.replaceChildren();
 }
 function displayControls(session){
@@ -41,6 +42,19 @@ function showRows(rows){
  }
  history.hidden=false;
 }
+function writeContext(p,uid){
+ return p?.uid===uid&&p.config?.voiceStudyEnabled===true&&p.isStudent===true&&
+  (pilot?(p.config.pilotOnly===true&&(p.config.pilotUntil?.toMillis?.()??0)>Date.now()):p.config.pilotOnly!==true);
+}
+function blockPilot(){
+ reset();retry.hidden=false;say('Histórico vinculado indisponível neste piloto. O estudo local separado continua disponível.');
+}
+function armPilotExpiry(session,profile){
+ if(!pilot)return;
+ clearTimeout(cutoff);
+ const remaining=(profile.config.pilotUntil?.toMillis?.()??0)-Date.now();
+ cutoff=setTimeout(()=>{if(live(session)){if(remaining>2147483647)void sync(session);else blockPilot()}},Math.max(0,Math.min(remaining,2147483647)));
+}
 async function sync(session){
  if(!live(session))return;
  if(work===session){session.again=true;return}
@@ -49,7 +63,9 @@ async function sync(session){
   if(!navigator.onLine)throw Error('offline');
   const profile=await api.context().catch(()=>null);
   if(!live(session))return;
-  session.authorized=profile?.uid===session.uid;
+  session.authorized=writeContext(profile,session.uid);
+  if(pilot&&!session.authorized){blockPilot();return}
+  if(pilot)armPilotExpiry(session,profile);
   if(session.authorized)await flushQueue(session.pending,()=>live(session),row=>api.saveStudySession(row));
   if(!live(session))return;
   const rows=await api.ownStudy();
@@ -63,6 +79,7 @@ async function sync(session){
    'Histórico da conta conferido. Na lista abaixo aparecem apenas registros confirmados na conta.');
  }catch{
   if(live(session)){
+   if(pilot){blockPilot();return}
    retry.hidden=false;
    say('Não foi possível conferir a conta agora. Registros ainda não confirmados ficam pendentes neste navegador.');
   }
@@ -75,9 +92,12 @@ async function authChanged(user){
  say('Verificando a autorização da conta.');
  try{
   const token=await user.getIdTokenResult();
-  if(!user.emailVerified||token.signInProvider!=='google.com'||!/^[^@]+@([a-z0-9-]+\.)*ufal\.br$/i.test(user.email||''))throw Error('Conta não institucional.');
+  if(!user.emailVerified||token.claims.email_verified!==true||token.signInProvider!=='google.com')throw Error('Conta Google não verificada.');
+  const profile=pilot?await api.context().catch(()=>null):null;
   if(epoch!==version||api.auth.currentUser?.uid!==user.uid)return;
-  active={uid:user.uid,pending:queue(storage,user.uid,units),authorized:false,again:false};bridge.useAccount(user.uid);
+  if(pilot&&(!writeContext(profile,user.uid)||bridge.namespace!==namespace)){blockPilot();return}
+  active={uid:user.uid,pending:queue(storage,user.uid,units,namespace),authorized:false,again:false};bridge.useAccount(user.uid);
+  if(pilot)armPilotExpiry(active,profile);
   void sync(active);
  }catch{
   if(epoch===version){say('Não foi possível confirmar o acesso institucional. O estudo local continua funcionando.');retry.hidden=false}
@@ -111,6 +131,7 @@ importOld.onclick=()=>{
 };
 retry.onclick=()=>active?void sync(active):void authChanged(api.auth.currentUser);
 window.addEventListener('online',()=>{if(active)void sync(active)});
+if(pilot)window.addEventListener('focus',()=>{if(active)void sync(active)});
 window.addEventListener('tl1-study-rating',e=>{
  const session=active;
  if(!session||!live(session)||!session.authorized||read(consent(session.uid))!=='yes')return;

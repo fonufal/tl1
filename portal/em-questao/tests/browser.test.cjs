@@ -7,7 +7,7 @@ const fixture=`
  let active=null,own=null,joined=false,cb=null,logged=true,bank=[];
  const lobby={runId:'r1',title:'Atividade fictícia',total:1,phase:'lobby',index:-1};
  const step={...lobby,index:0,phase:'question',stepId:'s001',type:'reconsider',prompt:'Enunciado fictício para conferência',options:['Alfa','Beta'],confidenceEnabled:true,openedAt:{toMillis:()=>Date.now()},seconds:30};
- export const context=async()=>({uid:'fixture',admin:role==='admin',activeClassId:role==='student'?'a':null,mainClassId:'a',classes:[{id:'a',label:'Turma de teste',term:'HOM',role},...(role==='student'?[{id:'archive',status:'archived',label:'Oferta anterior',term:'ANT',role:'historical'}]:[])],config:{}});
+ export const context=async()=>({uid:'fixture',admin:role==='admin',activeClassId:role==='student'?'a':null,mainClassId:'a',classes:[{id:'a',label:'Turma de teste',term:'HOM',role},...(role==='student'?[{id:'archive',status:'archived',label:'Oferta anterior',term:'ANT',role:'historical'}]:[])],config:{quizEnabled:true}});
  let watcher;
  export const watchAuth=f=>{watcher=f;setTimeout(()=>f({uid:'fixture'}),0);return ()=>{}};
  export const login=async()=>watcher({uid:'fixture'});

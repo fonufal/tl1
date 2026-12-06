@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {activityInput,restrictedLink,validGrade,voteSummary,remaining,toCsv,shuffled,validId} from './presentation-core.mjs';
+import {activityInput,presentationClasses,presentationTargets,restrictedLink,validGrade,voteSummary,remaining,toCsv,shuffled,validId} from './presentation-core.mjs';
 const base={name:'Teoria em três minutos',instructions:'Faça a apresentação.',mode:'individual',kind:'oral',format:'both',seconds:180,ratingSeconds:30,peer:true,topics:['Língua e fala','10.25189/example']};
 test('defaults and bounds preserve oral delivery model',()=>{
  assert.equal(activityInput(base).deadlineMillis,null);
@@ -49,4 +49,29 @@ test('candidate entry is separately routed, never embeds example data or auth se
  assert.match(entry,/tl1[.]css/);
  assert.match(entry,/name="robots" content="noindex"/);
  assert.doesNotMatch(entry,/DADOS FICTÍCIOS|preview=1/);
+});
+
+test('TODAS defaults to active classes from the same verified offer',()=>{
+ const profile={admin:true,config:{activeTerm:'2027.1'},classes:[
+  {id:'a',role:'admin',term:'2027.1',status:'active'},
+  {id:'b',role:'admin',term:'2027.1'},
+  {id:'archive',role:'admin',term:'2027.1',status:'archived'},
+  {id:'previous',role:'admin',term:'2026.2',status:'active'},
+  {id:'monitor',role:'monitor',term:'2027.1',status:'active'},
+ ]};
+ assert.deepEqual(presentationTargets(profile),['a','b']);
+ assert.deepEqual(presentationTargets(profile,'b'),['b']);
+ assert.deepEqual(presentationTargets(profile,['a','a']),['a']);
+ assert.deepEqual(presentationClasses(profile).map(x=>x.id),['a','b']);
+ assert.throws(()=>presentationTargets(profile,'archive'));
+ assert.throws(()=>presentationTargets(profile,['a','previous']));
+ assert.throws(()=>presentationTargets({...profile,admin:false}));
+});
+test('a Drive PDF reference uses only a canonical file URL',()=>{
+ assert.equal(restrictedLink('https://drive.google.com/file/d/ABC_xyz-7/view?usp=sharing&resourcekey=x','pdf'),'https://drive.google.com/file/d/ABC_xyz-7/view');
+ assert.equal(restrictedLink('https://drive.google.com/open?id=ABC_2','pdf'),'https://drive.google.com/file/d/ABC_2/view');
+ assert.throws(()=>restrictedLink('https://drive.google.com/open','pdf'));
+ assert.throws(()=>restrictedLink('https://drive.google.com/drive/folders/ABC','pdf'));
+ assert.throws(()=>restrictedLink('https://docs.google.com/document/d/ABC/edit','pdf'));
+ assert.equal(restrictedLink('https://docs.google.com/document/d/ABC/edit','link'),'https://docs.google.com/document/d/ABC/edit');
 });

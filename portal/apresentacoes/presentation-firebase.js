@@ -1,6 +1,6 @@
 import {auth,db,context,watchAuth,login,logout} from '../live/firebase.js';
 import {doc,collection,getDocFromServer,getDocsFromServer,query,where,writeBatch,runTransaction,serverTimestamp,Timestamp,onSnapshot,increment} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import {activityInput,restrictedLink,validGrade,validId,voteSummary,shuffled} from './presentation-core.mjs';
+import {activityInput,restrictedLink,validGrade,validId,voteSummary,shuffled,presentationTargets} from './presentation-core.mjs';
 export {watchAuth,login,logout};
 function safe(x){if(!validId(x))throw Error('Identificador inválido.');return x;}
 function self(){const u=auth.currentUser;if(!u)throw Error('Entre com a conta Google autorizada.');return u;}
@@ -39,8 +39,7 @@ export const ownSubmission=(c,a,t)=>read(base(c,a,'submissions',safe(t)));
 export const ownVote=(c,r)=>read(root(c,'presentationRounds',safe(r),'votes',self().uid));
 export async function history(c){return records(await getDocsFromServer(collection(db,'portalV2Classes',safe(c),'histories',self().uid,'presentations')));}
 export async function saveActivity(classes,input,{id=null}={}){
- const x=activityInput(input),targets=[...new Set(classes)].map(safe);
- if(!targets.length||targets.length>2)throw Error('Escolha até duas turmas da oferta.');
+ const x=activityInput(input),targets=presentationTargets(await context(),classes).map(safe);
  if(!id)id=doc(collection(db,'portalV2PresentationDraftIds')).id;
  else safe(id);
  const topicIds=x.topics.map((_,i)=>'t'+String(i+1).padStart(3,'0'));
@@ -61,8 +60,9 @@ export async function saveActivity(classes,input,{id=null}={}){
  return id;
 }
 export async function setPublished(classes,a,published){
+ const targets=presentationTargets(await context(),classes);
  const batch=writeBatch(db);
- for(const c of classes)batch.update(base(c,a),{published,updatedAt:serverTimestamp()});
+ for(const c of targets)batch.update(base(c,a),{published,updatedAt:serverTimestamp()});
  await batch.commit();
 }
 export async function reserve(c,a,t){
@@ -103,7 +103,7 @@ export async function submit(c,a,t,input){
   if(!input.reference?.trim()||input.reference.length>240)throw Error('Informe a referência da entrega privada já realizada no SIGAA.');
  }else if(input.confirmRestricted!==true)throw Error('Confirme que o arquivo foi compartilhado somente com as pessoas autorizadas.');
  const dest=input.destination==='sigaa'?'sigaa':'drive';
- const docData={destination:dest,format:input.format,link:dest==='drive'?restrictedLink(input.link):'',reference:dest==='sigaa'?input.reference.trim():'',submittedBy:self().uid,submittedAt:serverTimestamp()};
+ const docData={destination:dest,format:input.format,link:dest==='drive'?restrictedLink(input.link,input.format):'',reference:dest==='sigaa'?input.reference.trim():'',submittedBy:self().uid,submittedAt:serverTimestamp()};
  if(!['pdf','link'].includes(input.format))throw Error('Informe o formato da entrega.');
  const ref=base(c,a,'submissions',safe(t));
  await runTransaction(db,async tx=>{const s=await tx.get(ref);if(s.exists())throw Error('Entrega já registrada. Solicite revisão ao professor.');tx.set(ref,docData);});

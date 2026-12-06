@@ -152,7 +152,10 @@ match /portalV2Classes/{c}/presentationActivities/{a} {
         && request.resource.data.reference.size() > 0 && request.resource.data.reference.size() <= 240)
       || (request.resource.data.destination == 'drive' && request.resource.data.reference == ''
         && request.resource.data.link.size() <= 2048
-        && request.resource.data.link.matches('^https://(drive[.]google[.]com|docs[.]google[.]com|sigaa[.]sig[.]ufal[.]br|sigaa[.]ufal[.]br)/[^ ]+$')));
+        && ((request.resource.data.format == 'pdf'
+           && request.resource.data.link.matches('^https://drive[.]google[.]com/file/d/[A-Za-z0-9_-]{1,160}/view$'))
+          || (request.resource.data.format == 'link'
+           && request.resource.data.link.matches('^https://(drive[.]google[.]com|docs[.]google[.]com|sigaa[.]sig[.]ufal[.]br|sigaa[.]ufal[.]br)/[^ ]+$')))));
     allow update, delete: if false;
   }
   match /reviews/{t} {

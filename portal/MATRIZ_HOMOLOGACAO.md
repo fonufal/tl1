@@ -19,5 +19,10 @@ Referências: [Prompt Mestre](../PROMPT_MANUTENCAO.md), [roteiro executivo](IMPL
 ## Endereços
 
 - [Portal oficial](https://fonufal.github.io/tl1/), [Voz Alta legada](https://fonufal.github.io/tl1/voz-alta.html), [QR início](https://fonufal.github.io/tl1/frequencia/inicio/) e [QR fim](https://fonufal.github.io/tl1/frequencia/fim/): preservados; os QR não registram automaticamente.
-- [Entrada técnica publicada do piloto anterior](https://fonufal.github.io/tl1/_piloto-tl1/portal/acesso/), [controle docente piloto](https://fonufal.github.io/tl1/_piloto-tl1/portal/em-questao/homologacao.html#admin), [projeção piloto](https://fonufal.github.io/tl1/_piloto-tl1/portal/em-questao/homologacao.html#project): **não** são links definitivos de uso acadêmico. O piloto está desativado.
+- [Entrada técnica publicada do piloto](https://fonufal.github.io/tl1/_piloto-tl1/portal/acesso/), [controle docente piloto](https://fonufal.github.io/tl1/_piloto-tl1/portal/em-questao/homologacao.html#admin), [projeção piloto](https://fonufal.github.io/tl1/_piloto-tl1/portal/em-questao/homologacao.html#project): **não** são links definitivos de uso acadêmico. O piloto está desativado.
 - Os links definitivos discentes, docentes e de projeção dependem dos aceites. Não há corte realizado nesta rodada.
+
+### Verificação adicional em 06/12
+
+- Prévia fechada do Pages: [commit de publicação isolada](https://github.com/fonufal/tl1/commit/5d73a093e93b3207ebca64a7dc37336f6cc96863); os 21 arquivos novos ou atualizados devolveram HTTP 200 e seus bytes corresponderam ao pacote. A única outra alteração no commit foi documental. Não se alteraram as rotas oficiais nem o ruleset ativo.
+- 66 testes Node e oito execuções do conjunto Auth/Firestore emulado passaram; a repetição com configuração local gravável também encerrou sem erro do CLI. O smoke de acessibilidade teve 9 combinações em Chromium local (três entradas, 360/768/1280 px): idioma, landmark, foco de teclado e ausência de transbordamento horizontal. Não equivale a auditoria WCAG, teste físico ou carga real.

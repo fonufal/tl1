@@ -62,6 +62,17 @@ export function normalizeDraft(input){
  if(state!=='ministrada'&&description)throw Error('Não descreva como ministrado o conteúdo de uma aula prevista ou pendente.');
  return {term,lessonId,scope,date,state,unit:trim(input.unit,120,'Unidade',true),title:trim(input.title,180,'Título',true),description,readings:normalizedReadings,pdfId,originalId,completedTime:time};
 }
+// A private ChatGPT handoff may describe lesson content and Drive references only.
+const importKeys=new Set(['version','term','lessonId','scope','date','state','unit','title','description','readings','pdfId','originalId','completedTime']);
+export function decodeCourseHandoff(raw){
+ if(typeof raw!=='string'||raw.length>26000)throw Error('Metadados extensos demais.');
+ let row;try{row=JSON.parse(raw)}catch{throw Error('Metadados JSON inválidos.')}
+ if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).some(k=>!importKeys.has(k))||
+    (row.version!==undefined&&row.version!==1))throw Error('Use o formato de importação de aula, sem dados de publicação.');
+ if(Array.isArray(row.readings)&&row.readings.some(x=>!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(k=>k!=='title'&&k!=='href')))
+  throw Error('Use somente título e endereço nas leituras.');
+ return normalizeDraft(row);
+}
 export function publicLesson(row,aclConfirmed,now=Date.now()){
  const d=normalizeDraft(row);
  if(d.state!=='ministrada'&&dateMillis(d.date)>now)throw Error('Por padrão, só publique o registro a partir do próprio dia da aula.');

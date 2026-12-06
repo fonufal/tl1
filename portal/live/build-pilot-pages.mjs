@@ -13,6 +13,7 @@ const files=[
  ...['acesso.css','acesso.js','course-api.mjs','course-core.mjs','course-ui.mjs','index.html'].map(x=>'portal/acesso/'+x),
  ...['live.html','module.css','presentation-core.mjs','presentation-firebase.js','presentation-live.js'].map(x=>'portal/apresentacoes/'+x),
  ...['candidata.html','candidata.mjs','core.mjs','firebase.mjs','frequencia.css'].map(x=>'portal/frequencia/'+x),
+ ...['inicio/index.html','fim/index.html','check-in.mjs','entry.mjs','service.mjs','ui.mjs'].map(x=>'portal/frequencia/qr/'+x),
  ...['homologacao.html','live-store.js','live-ui.js','model.mjs','questao.css'].map(x=>'portal/em-questao/'+x),
  ...['core.mjs','firebase.js','roster.mjs','voice-study-ui.mjs','voice-study.mjs'].map(x=>'portal/live/'+x),
 ];

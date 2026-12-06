@@ -931,21 +931,22 @@ service cloud.firestore {
       match /submissions/{t} {
         allow get: if presentationsEnabled() && (pOwnTopic(c, a, t) || portalAdmin() || pStaff(c, a));
         allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a));
-        allow create: if presentationsEnabled() && pEligible(c, a) && pOwnTopic(c, a, t)
-          && get(pReservation(c, a, t)).data.status == 'active'
-          && get(pActivity(c, a)).data.kind == 'delivery'
-          && get(pActivity(c, a)).data.deadline is timestamp
-          && request.time < get(pActivity(c, a)).data.deadline
-          && request.resource.data.keys().hasOnly(['destination','format','link','reference','submittedBy','submittedAt'])
-          && request.resource.data.submittedBy == request.auth.uid && request.resource.data.submittedAt == request.time
-          && request.resource.data.format in ['pdf','link']
-          && (get(pActivity(c, a)).data.format == 'both' || request.resource.data.format == get(pActivity(c, a)).data.format)
-          && request.resource.data.link is string && request.resource.data.reference is string
-          && ((request.resource.data.destination == 'sigaa' && request.resource.data.link == ''
-            && request.resource.data.reference.size() > 0 && request.resource.data.reference.size() <= 240)
-          || (request.resource.data.destination == 'drive' && request.resource.data.reference == ''
-            && request.resource.data.link.size() <= 2048
-            && request.resource.data.link.matches('^https://(drive[.]google[.]com|docs[.]google[.]com|sigaa[.]sig[.]ufal[.]br|sigaa[.]ufal[.]br)/[^ ]+$')));
+        function pValidDeliveryReference() {
+          let act = get(pActivity(c, a)).data;
+          let reservation = get(pReservation(c, a, t)).data;
+          let item = request.resource.data;
+          return act.published == true && reservation.status == 'active' && act.kind == 'delivery'
+            && act.deadline is timestamp && request.time < act.deadline
+            && item.keys().hasOnly(['destination','format','link','reference','submittedBy','submittedAt'])
+            && item.submittedBy == request.auth.uid && item.submittedAt == request.time
+            && item.format in ['pdf','link'] && (act.format == 'both' || item.format == act.format)
+            && item.link is string && item.reference is string
+            && ((item.destination == 'sigaa' && item.link == '' && item.reference.size() > 0 && item.reference.size() <= 240)
+             || (item.destination == 'drive' && item.reference == '' && item.link.size() <= 2048
+              && ((item.format == 'pdf' && item.link.matches('^https://drive[.]google[.]com/file/d/[A-Za-z0-9_-]{1,160}/view$'))
+               || (item.format == 'link' && item.link.matches('^https://(drive[.]google[.]com|docs[.]google[.]com|sigaa[.]sig[.]ufal[.]br|sigaa[.]ufal[.]br)/[^ ]+$')))));
+        }
+        allow create: if presentationsEnabled() && pOwnTopic(c, a, t) && pValidDeliveryReference();
         allow update, delete: if false;
       }
       match /reviews/{t} {

@@ -3,7 +3,7 @@ import {initializeApp,getApps,getApp} from 'https://www.gstatic.com/firebasejs/1
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,setDoc,updateDoc,runTransaction,writeBatch,serverTimestamp,onSnapshot,Timestamp,query,orderBy,limit} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import {FIREBASE_CONFIG} from '../../apresentacoes/firebase-config.js';
-import {parseRoster,previewRoster,normalizeEmail,classifyRosterRow,ROSTER_INPUT_LIMIT,commitRosterChunks} from './roster.mjs';
+import {parseRoster,previewRoster,normalizeEmail,classifyRosterRow,ROSTER_PREVIEW_ROWS,commitRosterChunks} from './roster.mjs';
 import {isVoicePilotPath} from './voice-study.mjs';
 import {validateActivity,publicQuestion,aggregate,summarizeOwn} from './core.mjs';
 const app=getApps().length?getApp():initializeApp(FIREBASE_CONFIG);
@@ -212,21 +212,30 @@ async function getRosterChanges(read,term,peers,classId,rows){
  }));
  return results;
 }
+async function scanRosterRows(term,peers,classId,rows,uid){
+ // Bound concurrent requests when whole lists are pasted. Class checks still run
+ // for every email, using server reads; mutating transactions repeat the checks.
+ const results=[];
+ for(let i=0;i<rows.length;i+=ROSTER_PREVIEW_ROWS){
+  if(auth.currentUser?.uid!==uid)throw Error('A conta mudou. Entre novamente para conferir a lista.');
+  results.push(...await getRosterChanges(getDocFromServer,term,peers,classId,rows.slice(i,i+ROSTER_PREVIEW_ROWS)));
+ }
+ if(auth.currentUser?.uid!==uid)throw Error('A conta mudou. Entre novamente para conferir a lista.');
+ return results;
+}
 export async function inspectRoster(classId,raw){
- const {selected,peers}=await rosterClassContext(classId,true),parsed=previewRoster(raw);
- if(parsed.rows.length>ROSTER_INPUT_LIMIT)return {total:parsed.total,newCount:0,indexCount:0,unchanged:0,tooLarge:true,invalid:parsed.invalid,duplicates:parsed.duplicates,conflicts:parsed.conflicts};
- const results=await getRosterChanges(getDocFromServer,selected.term,peers,classId,parsed.rows);
- return {total:parsed.total,newCount:results.filter(r=>r.state==='add').length,indexCount:results.filter(r=>r.state==='index').length,unchanged:results.filter(r=>r.state==='same').length,invalid:parsed.invalid,duplicates:parsed.duplicates,conflicts:[...parsed.conflicts,...results.filter(r=>r.state==='conflict').map(r=>({line:r.row.line,reason:r.reason,classIds:r.classIds??[]}))],tooLarge:false};
+ const {ctx,selected,peers}=await rosterClassContext(classId,true),parsed=previewRoster(raw);
+ const results=parsed.invalid.length||parsed.conflicts.length?[]:await scanRosterRows(selected.term,peers,classId,parsed.rows,ctx.uid);
+ return {total:parsed.total,newCount:results.filter(r=>r.state==='add').length,indexCount:results.filter(r=>r.state==='index').length,unchanged:results.filter(r=>r.state==='same').length,invalid:parsed.invalid,duplicates:parsed.duplicates,conflicts:[...parsed.conflicts,...results.filter(r=>r.state==='conflict').map(r=>({line:r.row.line,reason:r.reason,classIds:r.classIds??[]}))]};
 }
 function auditRef(term){return doc(collection(db,'portalV2Offers',term,'rosterAudit'))}
 function audit(tx,term,by,email,action,from,to){
  tx.set(auditRef(term),{by,email,action,from:from??null,to:to??null,at:serverTimestamp()});
 }
-export async function addRoster(classId,raw){
- const {ctx,selected}=await rosterClassContext(classId,true),rows=parseRoster(raw);
- if(rows.length>ROSTER_INPUT_LIMIT)throw Error('Divida a lista em lotes de até '+ROSTER_INPUT_LIMIT+' e-mails únicos.');
+export async function addRoster(classId,raw,onProgress){
+ const {ctx,selected,peers}=await rosterClassContext(classId,true),rows=parseRoster(raw);
  const term=selected.term;
- const preflight=await getRosterChanges(getDocFromServer,term,ctx.classes.filter(c=>c.term===term&&activeClass(c)).map(c=>c.id),classId,rows);
+ const preflight=await scanRosterRows(term,peers,classId,rows,ctx.uid);
  if(preflight.some(r=>r.state==='conflict'))throw Error('A lista mudou ou contém conflito. Nada foi gravado; confira novamente.');
  return commitRosterChunks(rows,chunk=>runTransaction(db,async tx=>{
   if(auth.currentUser?.uid!==ctx.uid)throw Error('A conta mudou. Entre novamente para conferir a lista.');
@@ -244,7 +253,7 @@ export async function addRoster(classId,raw){
    audit(tx,term,ctx.uid,row.email,state==='index'?'index':'add',null,classId);
   }
   return {added:results.filter(r=>r.state==='add').length,indexed:results.filter(r=>r.state==='index').length,unchanged:results.filter(r=>r.state==='same').length};
- }));
+ }),onProgress);
 }
 export async function listRoster(classId){
  const {ctx,selected,peers}=await rosterClassContext(classId);
@@ -254,12 +263,10 @@ export async function listRoster(classId){
  });
  if(activeClass(selected)&&selected.term===ctx.config.activeTerm){
   const active=records.filter(x=>x.active);
-  for(let i=0;i<active.length;i+=25){
-   const results=await getRosterChanges(getDocFromServer,selected.term,peers,classId,active.slice(i,i+25));
-   for(const x of results){
-    x.row.issue=x.reason??(x.state==='index'?'Falta índice de acesso. Confira este mesmo e-mail no cadastro para regularizar.':'');
-    x.row.conflictingClasses=x.classIds??[];
-   }
+  const results=await scanRosterRows(selected.term,peers,classId,active,ctx.uid);
+  for(const x of results){
+   x.row.issue=x.reason??(x.state==='index'?'Falta índice de acesso. Confira este mesmo e-mail no cadastro para regularizar.':'');
+   x.row.conflictingClasses=x.classIds??[];
   }
  }
  records.sort((a,b)=>a.email.localeCompare(b.email,'pt-BR'));

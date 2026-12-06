@@ -133,6 +133,9 @@ try {
  await assertFails(setDoc(act(ada,'delivery','submissions','t001'),privateLink));
  await assertFails(getDoc(act(bia,'delivery','submissions','t001')));
  await assertSucceeds(getDoc(act(ada,'delivery','submissions','t001')));
+ const sigaaLink={destination:'sigaa',format:'pdf',link:'',reference:'RECIBO FICTÍCIO',submittedBy:'bia',submittedAt:serverTimestamp()};
+ await assertFails(setDoc(act(bia,'delivery','submissions','t002'),{...sigaaLink,reference:''}));
+ await assertSucceeds(setDoc(act(bia,'delivery','submissions','t002'),sigaaLink));
  await assertFails(setDoc(act(bia,'delivery','reviews','t001'),{grade:10,confirmed:true}));
  await assertFails(getDoc(act(unassigned,'delivery','submissions','t001')));
  await assertFails(getDoc(act(mon,'late','submissions','t001')));

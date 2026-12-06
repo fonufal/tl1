@@ -56,3 +56,15 @@ export function csv(rows){
 }
 
 export const summaryFor=summarizeOwn;
+
+// Returns work to resume only from a fresh server snapshot; request.time enforces expiry.
+export function controllerWork(live, deadlineEnabled, now){
+ if(!live?.runId)return null;
+ if(live.phase==='closed'&&live.stepId)return {key:live.runId+'/'+live.stepId+'/closed',action:'aggregate'};
+ if(live.phase==='finalizing')return {key:live.runId+'/finalizing',action:'finish'};
+ const opened=live.openedAt?.toMillis?.();
+ if(deadlineEnabled&&live.phase==='question'&&live.stepId&&Number.isFinite(opened)&&Number.isFinite(now)&&Number.isInteger(live.seconds)&&live.seconds>0&&now>=opened+live.seconds*1000){
+  return {key:live.runId+'/'+live.stepId+'/expiry',action:'expiry'};
+ }
+ return null;
+}

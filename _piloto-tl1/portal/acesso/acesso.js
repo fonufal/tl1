@@ -26,7 +26,7 @@ async function renderCourseRoute(page){
  for(const element of [lessons,panel])element.replaceChildren();
  if(profile?.config?.courseLessonsEnabled!==true||!['curso','admin'].includes(page))return;
  try {
-  const tools=await import('./course-ui.mjs?v=piloto-curso-1');
+  const tools=await import('./course-ui.mjs');
   const isCurrent=()=>op===courseRouteEpoch&&current===profile&&selected()?.id===cls?.id;
   if(!isCurrent())return;
   if(page==='curso')await tools.renderCourseLessons(lessons,{profile,cls,isCurrent});
@@ -169,7 +169,7 @@ function rosterPanel(){
  const old=form.querySelector('label[for="roster-file"]');
  old.textContent='Carregar lista (CSV, TSV, TXT ou JSON)';
  const file=$('roster-file');file.required=false;file.accept='.csv,.tsv,.txt,.json,text/plain,text/csv,text/tab-separated-values,application/json';
- let p=form.querySelector('p');p.textContent='Informe apenas e-mails se for o que você tem. Nome e matrícula são opcionais. Ausências no lote não revogam acesso.';
+ let p=form.querySelector('p');p.textContent='Informe apenas e-mails se for o que você tem. Nome e matrícula são opcionais. A lista é processada em lotes internos; ausências na lista não revogam acesso.';
  const group=create('fieldset'),legend=create('legend','Inclusão individual');group.append(legend);
  const field=(tag,id,label,type)=>{
   const l=create('label',label),x=create(tag);l.htmlFor=id;x.id=id;if(type)x.type=type;
@@ -208,7 +208,7 @@ function rosterPanel(){
   return {...snap,raw};
  };
  $('inspect-roster').addEventListener('click',async()=>{
-  reset();if(!current?.admin||busy)return;if(!writableClass()){output.textContent='Selecione uma turma ativa da oferta vigente para alterar o cadastro.';return}
+  if(!current?.admin||busy)return;reset();if(!writableClass()){output.textContent='Selecione uma turma ativa da oferta vigente para alterar o cadastro.';return}
   const req=request;
   try{
    const inp=await getInput(), result=await inspectRoster(inp.cid,inp.raw);
@@ -220,14 +220,17 @@ function rosterPanel(){
     const labels=(x.classIds||[]).map(id=>current.classes.find(c=>c.id===id)?.label||'outra turma autorizada');
     diagnostics.append(create('li','Linha '+x.line+': '+(x.reason||'Metadados diferentes da linha '+x.withLine+'.')+(labels.length?' ('+labels.join(', ')+')':'')));
    }
-   $('write-roster').disabled=result.tooLarge||result.invalid.length>0||result.conflicts.length>0||result.newCount+result.indexCount===0;
-   output.textContent=result.tooLarge?'Divida em lotes de até 25 endereços únicos.':result.newCount+' novos; '+result.indexCount+' vínculos anteriores a indexar; '+result.unchanged+' já registrados; '+result.duplicates.length+' duplicatas; '+result.invalid.length+' inválidos; '+result.conflicts.length+' conflitos.';
+   $('write-roster').disabled=result.invalid.length>0||result.conflicts.length>0||result.newCount+result.indexCount===0;
+   output.textContent=result.newCount+' novos; '+result.indexCount+' vínculos anteriores a indexar; '+result.unchanged+' já registrados; '+result.duplicates.length+' duplicatas; '+result.invalid.length+' inválidos; '+result.conflicts.length+' conflitos.';
   }catch(e){if(req===request&&current?.admin)output.textContent=e?.code?'Não foi possível conferir a lista com o servidor.':(e.message||'Não foi possível conferir a lista.')}
  });
  form.addEventListener('submit',async event=>{
   event.preventDefault();const inp=pending;if(!inp||!current?.admin||!same(inp)||!$('roster-confirm').checked||busy||$('write-roster').disabled)return;
   busy=true;reset();try{
-   const result=await addRoster(inp.cid,inp.raw);
+   if(same(inp))output.textContent='Conferindo a lista no servidor antes de gravar…';
+   const result=await addRoster(inp.cid,inp.raw,({confirmed,total})=>{
+    if(same(inp)&&confirmed<total)output.textContent=confirmed+' de '+total+' endereços conferidos em lotes confirmados…';
+   });
    if(same(inp)){form.reset();clazz.value=inp.cid;clearRows();output.textContent=result.added+' novos; '+result.indexed+' vínculos anteriores regularizados; '+result.unchanged+' já registrados. Confirmação do servidor recebida.'}
   }catch(e){if(same(inp))output.textContent=e?.code?'O servidor não confirmou. Confira a lista novamente.':(e.message||'O servidor não confirmou.')}
   finally{busy=false}

@@ -126,6 +126,8 @@ try {
  await assertSucceeds(reserve(ada,'ada','late','t001'));
  const privateLink={destination:'drive',format:'pdf',link:'https://drive.google.com/file/d/ficticio/view',reference:'',submittedBy:'ada',submittedAt:serverTimestamp()};
  await assertFails(setDoc(act(ada,'delivery','submissions','t001'),{...privateLink,link:'https://example.com/unsupported'}));
+ await assertFails(setDoc(act(ada,'delivery','submissions','t001'),{...privateLink,link:'https://docs.google.com/document/d/ficticio/edit'}));
+ await assertFails(setDoc(act(ada,'delivery','submissions','t001'),{...privateLink,link:'https://drive.google.com/file/d/ficticio/view?usp=sharing'}));
  await assertSucceeds(setDoc(act(ada,'delivery','submissions','t001'),privateLink));
  await assertFails(setDoc(act(ada,'late','submissions','t001'),privateLink));
  await assertFails(setDoc(act(ada,'delivery','submissions','t001'),privateLink));

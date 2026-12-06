@@ -10,7 +10,8 @@ const units=new Map([...records].map(([id,c])=>[id,c.unit]));
 const storage=localStorage;
 const pilot=isVoicePilotPath(location.pathname),namespace=pilot?'pilot':'production';
 const key=kind=>uid=>voiceStorageKey('tl1-voice-'+kind+'-v2:',namespace)+encodeURIComponent(uid);
-const consent=key('consent'),imported=key('imported'),claim=voiceStorageKey('tl1-voice-legacy-claim-v2',namespace);
+// Keep a previously chosen local-only preference; absence means no extra step.
+const preference=key('consent'),imported=key('imported'),claim=voiceStorageKey('tl1-voice-legacy-claim-v2',namespace);
 const dateFormat=new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeZone:'America/Maceio'});
 let api,active=null,epoch=0,work=null,cutoff=null;
 function say(message){status.textContent=message}
@@ -23,7 +24,7 @@ function reset(){
 function displayControls(session){
  if(!live(session))return;
  opt.hidden=!session.authorized;
- opt.textContent=read(consent(session.uid))==='yes'?'Pausar sincronização das próximas autoavaliações':'Sincronizar próximas autoavaliações';
+ opt.textContent=read(preference(session.uid))==='no'?'Retomar sincronização das próximas autoavaliações':'Guardar próximas autoavaliações só neste navegador';
  const owner=read(claim);
  importOld.hidden=!session.authorized||!!read(imported(session.uid))||!!(owner&&owner!==session.uid)||!legacySessions(bridge.readLegacy(),units).length;
 }
@@ -60,7 +61,11 @@ async function sync(session){
  if(work===session){session.again=true;return}
  work=session;retry.hidden=true;
  try{
-  if(!navigator.onLine)throw Error('offline');
+  if(!navigator.onLine){
+   retry.hidden=false;history.hidden=true;list.replaceChildren();
+   say('Sem conexão. O histórico da conta não foi conferido. Novos registros ficam pendentes neste navegador.');
+   return;
+  }
   const profile=await api.context().catch(()=>null);
   if(!live(session))return;
   session.authorized=writeContext(profile,session.uid);
@@ -96,7 +101,7 @@ async function authChanged(user){
   const profile=pilot?await api.context().catch(()=>null):null;
   if(epoch!==version||api.auth.currentUser?.uid!==user.uid)return;
   if(pilot&&(!writeContext(profile,user.uid)||bridge.namespace!==namespace)){blockPilot();return}
-  active={uid:user.uid,pending:queue(storage,user.uid,units,namespace),authorized:false,again:false};bridge.useAccount(user.uid);
+  active={uid:user.uid,pending:queue(storage,user.uid,units,namespace),authorized:writeContext(profile,user.uid),again:false};bridge.useAccount(user.uid);
   if(pilot)armPilotExpiry(active,profile);
   void sync(active);
  }catch{
@@ -112,10 +117,9 @@ signOut.onclick=async()=>{
 opt.onclick=()=>{
  const session=active;if(!session||!live(session)||!session.authorized)return;
  try{
-  const enabled=read(consent(session.uid))==='yes';
-  if(!enabled&&!confirm('Sincronizar as próximas autoavaliações com a conta Google autorizada atual?'))return;
-  storage.setItem(consent(session.uid),enabled?'no':'yes');displayControls(session);
-  say(enabled?'Próximas autoavaliações ficam somente no navegador. Registros já enfileirados ainda podem ser sincronizados.':'Sincronização habilitada para as próximas autoavaliações.');
+  const enabled=read(preference(session.uid))!=='no';
+  storage.setItem(preference(session.uid),enabled?'no':'yes');displayControls(session);
+  say(enabled?'Próximas autoavaliações ficam somente no navegador. Registros já enfileirados ainda podem ser sincronizados.':'As próximas autoavaliações serão sincronizadas automaticamente.');
  }catch{say('Não foi possível guardar esta preferência no navegador.')}
 };
 importOld.onclick=()=>{
@@ -130,11 +134,11 @@ importOld.onclick=()=>{
  }catch{say('A cópia ainda não foi enfileirada por completo. Você pode tentar de novo.')}
 };
 retry.onclick=()=>active?void sync(active):void authChanged(api.auth.currentUser);
-window.addEventListener('online',()=>{if(active)void sync(active)});
+window.addEventListener('online',()=>{if(active)void sync(active);else if(api?.auth.currentUser)void authChanged(api.auth.currentUser)});
 if(pilot)window.addEventListener('focus',()=>{if(active)void sync(active)});
 window.addEventListener('tl1-study-rating',e=>{
  const session=active;
- if(!session||!live(session)||!session.authorized||read(consent(session.uid))!=='yes')return;
+ if(!session||!live(session)||!session.authorized||read(preference(session.uid))==='no')return;
  try{
   const row=practiceSession(e.detail,units,globalThis.crypto.randomUUID(),Date.now());
   if(!row)return;

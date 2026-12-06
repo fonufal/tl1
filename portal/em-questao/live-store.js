@@ -10,17 +10,27 @@ const own=()=>{if(!auth.currentUser)throw Error('Faça login.');return auth.curr
 export const listActivities=api.listActivities;
 export const getJoined=async(cid,v)=>(await getDocFromServer(cls(cid,'quizRuns',v.runId,'participants',own()))).exists();
 export const ownAnswer=api.ownAnswer;
-export const acknowledge=async(cid,v)=>{
- try{await api.join(cid,v)}catch(e){if(!await getJoined(cid,v))throw e}
- return getJoined(cid,v);
-};
+const assertActor=id=>{if(auth.currentUser?.uid!==id)throw Error('A conta mudou. Nenhuma operação anterior será exibida.')};
+export async function acknowledge(cid,v){
+ const uid=own(),ref=cls(cid,'quizRuns',v.runId,'participants',uid);
+ const read=async()=>{assertActor(uid);const snap=await getDocFromServer(ref);assertActor(uid);return snap.exists()};
+ try{await runTransaction(db,async tx=>{
+  assertActor(uid);const snap=await tx.get(ref);assertActor(uid);
+  if(!snap.exists())tx.set(ref,{joinedAt:serverTimestamp()});
+ })}catch(err){if(!await read())throw err}
+ return read();
+}
 export async function answer(cid,v,choice,confidence=''){
  if(!Number.isInteger(choice)||choice<0||choice>=v.options?.length)throw Error('Selecione uma alternativa.');
  if(!v.confidenceEnabled)confidence='';
- const confirm=async()=>{const saved=await api.ownAnswer(cid,v);if(!saved)return null;return {saved,same:saved.choice===choice&&saved.confidence===confidence}};
- const ref=cls(cid,'quizRuns',v.runId,'rounds',v.stepId,'answers',own());
+ const uid=own(),ref=cls(cid,'quizRuns',v.runId,'rounds',v.stepId,'answers',uid);
+ const confirm=async()=>{
+  assertActor(uid);const saved=(await getDocFromServer(ref)).data();assertActor(uid);
+  return saved?{saved,same:saved.choice===choice&&saved.confidence===confidence}:null;
+ };
  try{await runTransaction(db,async tx=>{
-  if((await tx.get(ref)).exists())return;
+  assertActor(uid);const snap=await tx.get(ref);assertActor(uid);
+  if(snap.exists())return;
   tx.set(ref,{choice,confidence,submittedAt:serverTimestamp()});
  })}catch(e){const existing=await confirm();if(existing)return existing;throw e}
  const existing=await confirm();if(!existing)throw Error('Não foi possível confirmar a resposta no servidor.');
@@ -84,6 +94,14 @@ async function getPeople(cid,r){return (await getDocsFromServer(coll(cid,'quizRu
 export async function counts(cid,v){
  const [p,a]=await Promise.all([getCountFromServer(coll(cid,'quizRuns',v.runId,'participants')),v.stepId?getCountFromServer(coll(cid,'quizRuns',v.runId,'rounds',v.stepId,'answers')):null]);
  return {participants:p.data().count,answered:a?.data().count||0};
+}
+// Only a docente can write/read this private run document; do not use the machine wall clock.
+export async function sampleControllerClock(cid,v){
+ const ref=run(cid,v.runId);
+ await updateDoc(ref,{controllerClockAt:serverTimestamp()});
+ const sample=(await getDocFromServer(ref)).data()?.controllerClockAt?.toMillis?.();
+ if(!Number.isFinite(sample))throw Error('Não foi possível confirmar o relógio do servidor.');
+ return sample;
 }
 export async function close(cid,old,{deadlineOnly=false}={}){
  await runTransaction(db,async tx=>{
@@ -156,10 +174,11 @@ export async function report(cid,r){
  return {run:snap.data(),rows:snap.data().items.filter(item=>by.has(item.id)).map(item=>({item,aggregate:by.get(item.id)}))};
 }
 export async function ownDetails(cid,r){
- const base=(await getDocFromServer(cls(cid,'histories',own(),'quiz',r))).data();
+ const uid=own();
+ const base=(await getDocFromServer(cls(cid,'histories',uid,'quiz',r))).data();assertActor(uid);
  if(!base?.detailsReleased||!Array.isArray(base.releasedStepIds))return [];
- const rows=await Promise.all(base.releasedStepIds.map(id=>getDocFromServer(cls(cid,'histories',own(),'quiz',r,'released',id))));
- return rows.filter(s=>s.exists()).map(s=>s.data());
+ const rows=await Promise.all(base.releasedStepIds.map(id=>getDocFromServer(cls(cid,'histories',uid,'quiz',r,'released',id))));
+ assertActor(uid);return rows.filter(s=>s.exists()).map(s=>s.data());
 }
 export async function release(cid,id,classes,explicit=false){
  const {run:r,rows}=await report(cid,id);

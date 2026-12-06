@@ -32,6 +32,15 @@ export async function listCourseDrafts(profile,term){
  if(snap.size>450)throw Error('Há mais rascunhos do que esta vista pode carregar.');
  return chronologically(snap.docs.map(d=>d.data()));
 }
+export async function findCourseDraftForImport(profile,input){
+ const d=normalizeDraft(input),fresh=await freshAdmin(profile);
+ if(!courseTermAllowed(fresh.config,d.term)||!fresh.classes.some(x=>x.term===d.term&&courseClassAllowed(fresh.config,x)&&(x.status??'active')==='active'))
+  throw Error('Oferta sem turma ativa.');
+ if(d.scope!=='TODAS')selectTargets(fresh,d,[d.scope]);
+ const snap=await getDocFromServer(draftRef(d.term,d.scope,d.lessonId));
+ assertSession(profile);
+ return snap.exists()?snap.data():null;
+}
 export async function saveCourseDraft(profile,input,expected=0){
  const d=normalizeDraft(input),fresh=await freshAdmin(profile);
  if(!courseTermAllowed(fresh.config,d.term)||!fresh.classes.some(x=>x.term===d.term&&courseClassAllowed(fresh.config,x)&&(x.status??'active')==='active'))throw Error('Oferta sem turma ativa.');

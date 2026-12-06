@@ -1,5 +1,5 @@
-import {listCourseLessons,listCourseDrafts,saveCourseDraft,publishCourseDraft} from './course-api.mjs';
-import {downloadUrl,normalizeDraft,courseClassAllowed} from './course-core.mjs';
+import {listCourseLessons,listCourseDrafts,saveCourseDraft,publishCourseDraft,findCourseDraftForImport} from './course-api.mjs';
+import {downloadUrl,normalizeDraft,courseClassAllowed,decodeCourseHandoff} from './course-core.mjs';
 const make=(tag,text='')=>{const el=document.createElement(tag);el.textContent=text;return el};
 const labelState={prevista:'Prevista',ministrada:'Ministrada',pendente:'Pendente'};
 const shortDate=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)?d.split('-').reverse().join('/'):null;
@@ -126,19 +126,28 @@ function adminModules(host,profile){
   setDraft({...stored,revision:0,scope:c.id,pdfId:'',originalId:''});
   drafts.value='';say('Variante preparada. Confira a turma, a data, o conteúdo e o acesso ao arquivo antes de salvar.');
  };
- importBtn.onclick=()=>{
+ importBtn.onclick=async()=>{
   if(busy)return;
+  // A verified server lookup distinguishes a new record from an existing revision.
+  // Import fills fields only; it never inherits the publication or Drive ACL confirms.
+  busyState(true);
   try{
-   if(seed.value.length>26000)throw Error('Metadados extensos demais.');
-   const row=normalizeDraft(JSON.parse(seed.value));
+   const row=decodeCourseHandoff(seed.value);
    if(!active.some(x=>x.term===row.term))throw Error('Oferta não localizada.');
    if(row.scope!=='TODAS'&&!active.some(x=>x.term===row.term&&x.id===row.scope))throw Error('Turma fora da oferta.');
-   term.value=row.term;scopes();drafts.replaceChildren();option(drafts,'','Rascunho importado');
-   generation++;setDraft(row);seed.value='';say('Metadados preenchidos. Confira a referência, turma e conteúdo antes de salvar. Nenhum dado foi gravado.');
-  }catch(e){say(e.message||'JSON inválido.')}
+   const nonce=++generation;
+   const [prior, rows]=await Promise.all([findCourseDraftForImport(profile,row),listCourseDrafts(profile,row.term)]);
+   if(nonce!==generation||!alive())return;
+   term.value=row.term;scopes();loaded=rows;drafts.replaceChildren();option(drafts,'','Rascunho importado');
+   loaded.forEach((r,i)=>option(drafts,String(i),r.date+' · '+r.title+' · '+r.scope));
+   setDraft(prior?{...row,revision:prior.revision}:row);below.hidden=true;
+   seed.value='';
+   say(prior?'Importação preparada sobre a revisão '+prior.revision+'. Confira as alterações antes de salvar uma nova versão. Nada foi gravado ou publicado.':'Metadados preenchidos. Confira a referência, turma e conteúdo antes de salvar. Nenhum dado foi gravado.');
+  }catch(e){say(e.message||'Não foi possível conferir o rascunho no servidor.')}
+  finally{busyState(false)}
  };
  function busyState(value){
-  busy=value;save.disabled=publish.disabled=term.disabled=drafts.disabled=value;
+  busy=value;save.disabled=publish.disabled=term.disabled=drafts.disabled=importBtn.disabled=value;
  }
  form.onsubmit=async e=>{
   e.preventDefault();if(busy)return;busyState(true);

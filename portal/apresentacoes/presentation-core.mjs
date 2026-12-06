@@ -3,6 +3,16 @@ export function validId(x){return typeof x==='string'&&idPattern.test(x);}
 function str(x,n){return typeof x==='string'&&x.trim().length>0&&x.trim().length<=n;}
 function bounded(x,min,max){return Number.isInteger(x)&&x>=min&&x<=max;}
 export function validGrade(x){return typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=10;}
+export function presentationClasses(ctx){
+ if(!ctx?.admin||typeof ctx.config?.activeTerm!=='string'||!ctx.config.activeTerm)return [];
+ return (ctx.classes??[]).filter(x=>validId(x.id)&&x.role==='admin'&&x.term===ctx.config.activeTerm&&(!x.status||x.status==='active'));
+}
+export function presentationTargets(ctx,scope='TODAS'){
+ const classes=presentationClasses(ctx),ids=[...new Set(classes.map(x=>x.id))];
+ const targets=scope==='TODAS'?ids:Array.isArray(scope)?[...new Set(scope)]:[scope];
+ if(!targets.length||targets.length>2||targets.some(id=>!ids.includes(id)))throw Error('Escolha uma ou duas turmas ativas da oferta vigente.');
+ return targets;
+}
 export function activityInput(x){
  if(!str(x.name,180)||!str(x.instructions,6000)||!['oral','delivery'].includes(x.kind)||!['individual','group'].includes(x.mode)||!['pdf','link','both'].includes(x.format)||!bounded(x.seconds,60,1800)||!bounded(x.ratingSeconds,10,300)||!Array.isArray(x.topics)||x.topics.length<1||x.topics.length>180||x.topics.some(t=>!str(t,500)))throw Error('Preencha todos os campos e informe de 1 a 180 tópicos.');
  const topics=x.topics.map(t=>t.trim());
@@ -11,11 +21,17 @@ export function activityInput(x){
  if(x.kind==='delivery'&&(!Number.isFinite(x.deadlineMillis)||x.deadlineMillis<=0))throw Error('Informe o prazo de entrega.');
  return {name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
 }
-export function restrictedLink(input){
+export function restrictedLink(input,format='link'){
  let url;
  try{url=new URL(input.trim());}catch{throw Error('Informe um endereço HTTPS do Drive institucional ou do SIGAA.');}
  const host=url.hostname.toLowerCase();
  if(url.protocol!=='https:'||url.username||url.password||url.port||input.length>2048||!['drive.google.com','docs.google.com','sigaa.sig.ufal.br','sigaa.ufal.br'].includes(host))throw Error('Use somente link HTTPS do Drive ou SIGAA, com acesso restrito.');
+ if(format==='pdf'){
+  const id=host==='drive.google.com'?(url.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{1,160})(?:\/(?:view|preview|edit))?\/?$/)?.[1]??(url.pathname==='/open'?url.searchParams.get('id'):null)):null;
+  if(!id||!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Para PDF, use o link privado do arquivo no Drive, ou registre uma entrega já feita no SIGAA.');
+  // Save only the canonical identifier; URL sharing parameters are not authorization.
+  return 'https://drive.google.com/file/d/'+id+'/view';
+ }
  if(host==='drive.google.com'&&!/^\/(?:file\/d\/[A-Za-z0-9_-]+(?:\/.*)?|open)$/.test(url.pathname))throw Error('Compartilhe o arquivo, não a pasta.');
  return url.href;
 }

@@ -1,0 +1,44 @@
+import {readFileSync} from 'node:fs';
+import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
+import {doc,setDoc,getDoc,getDocs,collection,serverTimestamp,Timestamp,updateDoc,writeBatch} from 'firebase/firestore';
+if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Emulador obrigatório.');
+const env=await initializeTestEnvironment({projectId:'demo-tl1-portal',firestore:{rules:readFileSync(new URL('../firestore.candidate.rules',import.meta.url),'utf8')}});
+const claims=email=>({email,email_verified:true,firebase:{sign_in_provider:'google.com'}});
+const alice=env.authenticatedContext('alice',claims('alice@fale.ufal.br')).firestore();
+const other=env.authenticatedContext('out',claims('outside@example.test')).firestore();
+const outsider=env.authenticatedContext('sid',claims('sid@fale.ufal.br')).firestore();
+const prof=env.authenticatedContext('prof',claims('prof@fale.ufal.br')).firestore();
+const cls=(db,...path)=>doc(db,'classes','class-legacy',...path);
+const eth='a'.repeat(64);
+const evalData=()=>({presenterUid:'bob',evaluatorUid:'alice',score:8,roundId:'r',submittedAt:serverTimestamp()});
+try{
+ await env.clearFirestore();
+ await env.withSecurityRulesDisabled(async c=>{
+  const db=c.firestore(),batch=writeBatch(db);
+  batch.set(doc(db,'admins','prof'),{active:true});
+  batch.set(cls(db),{selectionOpen:true,disabledTopics:[],evaluationOpen:true});
+  batch.set(cls(db,'eligible',eth),{name:'Synthetic',email:'alice@fale.ufal.br',emailNormalized:'alice@fale.ufal.br',status:'active',boundUid:'alice'});
+  batch.set(cls(db,'registrations','alice'),{eligibilityId:eth,name:'Synthetic'});
+  batch.set(cls(db,'registrations','out'),{eligibilityId:'b'.repeat(64),name:'Preserve historical record'});
+  batch.set(cls(db,'sessions','open'),{status:'rating',roundId:'r',ratingSeconds:30,ratingStartedAt:Timestamp.fromMillis(Date.now()-2000),currentPresenter:{uid:'bob'}});
+  batch.set(cls(db,'sessions','expired'),{status:'rating',roundId:'r',ratingSeconds:30,ratingStartedAt:Timestamp.fromMillis(Date.now()-60000),currentPresenter:{uid:'bob'}});
+  batch.set(cls(db,'quizSessions','lobby'),{phase:'lobby'});
+  batch.set(cls(db,'attendanceWindows','historic'),{status:'closed'});
+  await batch.commit();
+ });
+ await assertSucceeds(getDoc(cls(alice,'eligible',eth)));
+ await assertSucceeds(getDoc(cls(prof,'eligible',eth)));
+ await assertFails(getDoc(cls(other,'eligible',eth)));
+ await assertFails(getDoc(cls(outsider,'eligible',eth)));
+ await assertFails(getDocs(collection(alice,'classes','class-legacy','eligible')));
+ await assertSucceeds(getDoc(cls(other,'registrations','out')));
+ await assertFails(getDoc(cls(outsider,'registrations','out')));
+ await assertSucceeds(getDoc(cls(alice,'quizSessions','lobby')));
+ await assertFails(getDoc(cls(outsider,'quizSessions','lobby')));
+ await assertSucceeds(getDoc(cls(prof,'attendanceWindows','historic')));
+ await assertFails(getDoc(cls(alice,'attendanceWindows','historic')));
+ await assertSucceeds(setDoc(cls(alice,'sessions','open','evaluations','bob__alice'),evalData()));
+ await assertFails(setDoc(cls(alice,'sessions','open','evaluations','bob__alice'),evalData()));
+ await assertFails(setDoc(cls(alice,'sessions','expired','evaluations','bob__alice'),evalData()));
+ console.log('Regressão legada: consulta institucional, registro histórico e prazo servidor passaram.');
+}finally{await env.cleanup()}

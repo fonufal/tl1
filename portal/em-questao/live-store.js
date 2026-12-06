@@ -1,0 +1,183 @@
+import * as api from '../live/firebase.js';
+import {doc,collection,query,where,getDocFromServer,getDocsFromServer,getCountFromServer,updateDoc,runTransaction,writeBatch,serverTimestamp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import {validatePackage,safePublicStep,aggregateSafe,pairedSafe,privateDetail,summaryFor} from './model.mjs';
+export {context,watchAuth,login,logout,watchLive,extend,history} from '../live/firebase.js';
+const {db,auth}=api;
+const cls=(id,...p)=>doc(db,'portalV2Classes',id,...p), coll=(id,...p)=>collection(db,'portalV2Classes',id,...p);
+const live=id=>cls(id,'quizLive','current'), run=(id,r)=>cls(id,'quizRuns',r);
+const bank=collection(db,'portalV2Activities');
+const own=()=>{if(!auth.currentUser)throw Error('Faça login.');return auth.currentUser.uid};
+export const listActivities=api.listActivities;
+export const getJoined=async(cid,v)=>(await getDocFromServer(cls(cid,'quizRuns',v.runId,'participants',own()))).exists();
+export const ownAnswer=api.ownAnswer;
+export const acknowledge=async(cid,v)=>{
+ try{await api.join(cid,v)}catch(e){if(!await getJoined(cid,v))throw e}
+ return getJoined(cid,v);
+};
+export async function answer(cid,v,choice,confidence=''){
+ if(!Number.isInteger(choice)||choice<0||choice>=v.options?.length)throw Error('Selecione uma alternativa.');
+ if(!v.confidenceEnabled)confidence='';
+ const confirm=async()=>{const saved=await api.ownAnswer(cid,v);if(!saved)return null;return {saved,same:saved.choice===choice&&saved.confidence===confidence}};
+ const ref=cls(cid,'quizRuns',v.runId,'rounds',v.stepId,'answers',own());
+ try{await runTransaction(db,async tx=>{
+  if((await tx.get(ref)).exists())return;
+  tx.set(ref,{choice,confidence,submittedAt:serverTimestamp()});
+ })}catch(e){const existing=await confirm();if(existing)return existing;throw e}
+ const existing=await confirm();if(!existing)throw Error('Não foi possível confirmar a resposta no servidor.');
+ return existing;
+}
+export async function saveVersion(pkg,defaultSeconds,scope,previousId=null){
+ validatePackage(pkg);
+ if(!Number.isInteger(defaultSeconds)||defaultSeconds<10||defaultSeconds>600)throw Error('Tempo padrão deve ficar entre 10 e 600 segundos.');
+ if(typeof scope!=='string'||!scope)throw Error('Turma inválida.');
+ const ref=doc(bank);
+ await runTransaction(db,async tx=>{
+  let seriesId=ref.id,version=1;
+  if(previousId){
+   const previous=(await tx.get(doc(bank,previousId))).data();if(!previous)throw Error('Versão anterior não encontrada.');
+   seriesId=previous.seriesId||previousId;
+   const seriesRef=doc(bank,seriesId);
+   const series=seriesId===previousId?previous:(await tx.get(seriesRef)).data();
+   if(!series)throw Error('Série de versões não encontrada.');
+   version=Math.max(series.latestVersion||1,previous.version||1)+1;
+   tx.update(seriesRef,{latestVersion:version});
+  }
+  tx.set(ref,{package:pkg,defaultSeconds,scope,status:'draft',seriesId,version,previousVersionId:previousId,createdAt:serverTimestamp(),createdBy:own(),...(!previousId?{latestVersion:1}:{})});
+ });
+ return ref.id;
+}
+export async function approveDraft(id){
+ const ref=doc(bank,id);
+ await runTransaction(db,async tx=>{
+  const s=await tx.get(ref);if(!s.exists())throw Error('Rascunho inexistente.');
+  if(s.data().status==='approved')return;
+  if(s.data().status!=='draft')throw Error('Estado inválido.');
+  validatePackage(s.data().package);
+  tx.update(ref,{status:'approved',approvedAt:serverTimestamp(),approvedBy:own()});
+ });
+}
+export async function activate(cid,activityId){
+ const a=doc(bank,activityId), rr=doc(coll(cid,'quizRuns'));
+ await runTransaction(db,async tx=>{
+  const [l,selected]=await Promise.all([tx.get(live(cid)),tx.get(a)]);
+  const v=selected.data();
+  if(v?.status!=='approved'||(v.scope!=='TODAS'&&v.scope!==cid))throw Error('A atividade não foi aprovada para esta turma.');
+  if(l.exists()&&!['ended','idle'].includes(l.data().phase))throw Error('Já existe uma sessão ativa nesta turma.');
+  const items=validatePackage(v.package);
+  tx.set(rr,{activityId,title:v.package.title,items,defaultSeconds:v.defaultSeconds,index:-1,version:v.version||1,createdAt:serverTimestamp(),status:'active'});
+  tx.set(live(cid),{runId:rr.id,title:v.package.title,total:items.length,phase:'lobby',index:-1,updatedAt:serverTimestamp()});
+ });
+ return rr.id;
+}
+export async function next(cid,old){
+ await runTransaction(db,async tx=>{
+  const [l,r]=await Promise.all([tx.get(live(cid)),tx.get(run(cid,old.runId))]);
+  const v=l.data(),data=r.data();
+  if(v?.runId!==old.runId||v.index!==old.index||!['lobby','result'].includes(v.phase))throw Error('A sessão já mudou. Atualize.');
+  const index=v.index+1,item=data?.items[index];if(!item)throw Error('A última etapa já foi concluída.');
+  tx.update(run(cid,old.runId),{index});
+  tx.set(live(cid),{runId:old.runId,title:data.title,total:data.items.length,phase:'question',index,...safePublicStep(item),seconds:item.seconds??data.defaultSeconds,openedAt:serverTimestamp(),updatedAt:serverTimestamp()});
+ });
+}
+async function getRound(cid,r,step){return (await getDocsFromServer(coll(cid,'quizRuns',r,'rounds',step,'answers'))).docs.map(x=>({uid:x.id,...x.data()}))}
+async function getPeople(cid,r){return (await getDocsFromServer(coll(cid,'quizRuns',r,'participants'))).docs.map(x=>x.id)}
+export async function counts(cid,v){
+ const [p,a]=await Promise.all([getCountFromServer(coll(cid,'quizRuns',v.runId,'participants')),v.stepId?getCountFromServer(coll(cid,'quizRuns',v.runId,'rounds',v.stepId,'answers')):null]);
+ return {participants:p.data().count,answered:a?.data().count||0};
+}
+export async function close(cid,old,{deadlineOnly=false}={}){
+ await runTransaction(db,async tx=>{
+  const snap=await tx.get(live(cid)),v=snap.data();
+  if(v?.runId!==old.runId||v.stepId!==old.stepId)throw Error('A etapa já mudou.');
+  if(v.phase==='result'||v.phase==='closed')return;
+  if(v.phase!=='question')throw Error('A etapa não está aberta.');
+  // deadlineOnly requires the separately deployed rule that tests request.time against openedAt + duration.
+  tx.update(live(cid),{phase:'closed',closeMode:deadlineOnly?'expiry':'teacher',updatedAt:serverTimestamp()});
+ });
+ const after=(await getDocFromServer(live(cid))).data();
+ if(after?.phase==='result'&&after.runId===old.runId&&after.stepId===old.stepId)return;
+ const [r,people,answers]=await Promise.all([getDocFromServer(run(cid,old.runId)),getPeople(cid,old.runId),getRound(cid,old.runId,old.stepId)]);
+ const items=r.data()?.items||[],item=items.find(x=>x.id===old.stepId);
+ if(!item)throw Error('Snapshot da etapa não encontrado.');
+ const {rows,aggregate}=aggregateSafe(item,answers,people);
+ const prior=items.slice(0,old.index).reverse().find(i=>i.questionId===item.questionId);
+ const priorClosed=prior&&(await getDocFromServer(cls(cid,'quizRuns',old.runId,'rounds',prior.id))).exists();
+ const paired=priorClosed?pairedSafe(prior,item,aggregateSafe(prior,await getRound(cid,old.runId,prior.id),people).rows,rows):null;
+ const summary={...aggregate,paired};
+ await runTransaction(db,async tx=>{
+  const l=await tx.get(live(cid)),v=l.data();
+  if(v?.runId!==old.runId||v.stepId!==old.stepId)throw Error('A etapa já mudou.');
+  if(v.phase==='result')return;
+  if(v.phase!=='closed')throw Error('A etapa não foi encerrada.');
+  tx.set(cls(cid,'quizRuns',old.runId,'rounds',old.stepId),{...summary,closedAt:serverTimestamp()});
+  tx.update(live(cid),{phase:'result',aggregate:summary,...(item.type==='hypothesis'?{}:{correct:item.correct,explanation:item.explanation}),updatedAt:serverTimestamp()});
+ });
+}
+export async function finish(cid,old){
+ const id=old.runId;
+ await runTransaction(db,async tx=>{
+  const l=await tx.get(live(cid)),v=l.data();
+  if(v?.runId!==id)throw Error('A sessão já mudou.');
+  if(['ended','finalizing'].includes(v.phase))return;
+  if(!['result','lobby'].includes(v.phase))throw Error('Encerre a etapa antes de concluir.');
+  tx.update(live(cid),{phase:'finalizing',updatedAt:serverTimestamp()});
+ });
+ const [r,p,rounds]=await Promise.all([getDocFromServer(run(cid,id)),getPeople(cid,id),getDocsFromServer(coll(cid,'quizRuns',id,'rounds'))]);
+ if(r.data()?.status==='ended')return;
+ const found=new Set(rounds.docs.map(x=>x.id)), items=r.data().items.filter(x=>found.has(x.id));
+ const byUid=new Map(p.map(uid=>[uid,{}]));
+ for(const item of items)for(const a of await getRound(cid,id,item.id)){
+  if(byUid.has(a.uid))byUid.get(a.uid)[item.id]=a;
+ }
+ const rows=[...byUid];for(let i=0;i<rows.length;i+=100){
+  const refs=rows.slice(i,i+100).map(([uid,answers])=>[cls(cid,'histories',uid,'quiz',id),answers]);
+  await runTransaction(db,async tx=>{
+   const snapshots=await Promise.all(refs.map(([ref])=>tx.get(ref)));
+   for(let j=0;j<refs.length;j++)if(!snapshots[j].exists()){
+    const [ref,answers]=refs[j];
+    tx.set(ref,{title:r.data().title,summary:summaryFor(items,answers),detailsReleased:false,version:r.data().version||1,completedAt:serverTimestamp()});
+   }
+  });
+ }
+ await runTransaction(db,async tx=>{
+  const l=await tx.get(live(cid)),v=l.data();
+  if(v?.runId!==id)throw Error('A sessão já mudou.');
+  if(v.phase==='ended')return;
+  if(v.phase!=='finalizing')throw Error('Sessão não está em conclusão.');
+  tx.update(run(cid,id),{status:'ended',completedAt:serverTimestamp()});
+  tx.update(live(cid),{phase:'ended',updatedAt:serverTimestamp()});
+ });
+}
+export async function listRuns(cid){return (await getDocsFromServer(query(coll(cid,'quizRuns'),where('status','==','ended')))).docs.map(x=>({id:x.id,...x.data()}))}
+export async function report(cid,r){
+ const [snap,rounds]=await Promise.all([getDocFromServer(run(cid,r)),getDocsFromServer(coll(cid,'quizRuns',r,'rounds'))]);
+ if(snap.data()?.status!=='ended')throw Error('O relatório exige sessão concluída.');
+ const by=new Map(rounds.docs.map(x=>[x.id,x.data()]));
+ return {run:snap.data(),rows:snap.data().items.filter(item=>by.has(item.id)).map(item=>({item,aggregate:by.get(item.id)}))};
+}
+export async function ownDetails(cid,r){
+ const base=(await getDocFromServer(cls(cid,'histories',own(),'quiz',r))).data();
+ if(!base?.detailsReleased||!Array.isArray(base.releasedStepIds))return [];
+ const rows=await Promise.all(base.releasedStepIds.map(id=>getDocFromServer(cls(cid,'histories',own(),'quiz',r,'released',id))));
+ return rows.filter(s=>s.exists()).map(s=>s.data());
+}
+export async function release(cid,id,classes,explicit=false){
+ const {run:r,rows}=await report(cid,id);
+ const selected=(await getDocFromServer(doc(bank,r.activityId))).data();
+ const required=selected?.scope==='TODAS'?classes:classes.filter(c=>c.id===selected?.scope);
+ const completed=await Promise.all(required.map(async c=>(await getDocsFromServer(query(coll(c.id,'quizRuns'),where('activityId','==',r.activityId)))).docs.some(x=>x.data().status==='ended')));
+ if((required.length<(selected?.scope==='TODAS'?2:1)||!completed.every(Boolean))&&explicit!==true)throw Error('Nem todas as turmas concluíram esta versão. Exige decisão docente explícita.');
+ const people=await getPeople(cid,id), lookup=new Map(people.map(uid=>[uid,new Map()]));
+ for(const {item} of rows)for(const a of await getRound(cid,id,item.id))lookup.get(a.uid)?.set(item.id,a);
+ // Details are separate self-only documents; no others' answers, even after release.
+ for(const uid of people){
+  const base=cls(cid,'histories',uid,'quiz',id),existing=await getDocFromServer(base);
+  if(!existing.exists())continue;
+  if(existing.data().detailsReleased)continue;
+  for(let i=0;i<rows.length;i+=100){
+   const b=writeBatch(db);for(const {item} of rows.slice(i,i+100))b.set(cls(cid,'histories',uid,'quiz',id,'released',item.id),privateDetail(item,lookup.get(uid).get(item.id)));
+   await b.commit();
+  }
+  await updateDoc(base,{detailsReleased:true,releasedAt:serverTimestamp(),releasedBy:own(),releaseMode:explicit?'explicit':'all-classes',version:r.version||1,releasedStepIds:rows.map(x=>x.item.id)});
+ }
+}

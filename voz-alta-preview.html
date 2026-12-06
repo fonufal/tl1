@@ -191,9 +191,19 @@
 
     <section id="estudo" class="view" aria-labelledby="estudo-titulo">
       <div class="section-head">
-        <p class="eyebrow">Somente neste dispositivo</p>
+        <p class="eyebrow">Histórico privado</p>
         <h1 id="estudo-titulo"><span class="cut" data-word="MEU ESTUDO">MEU ESTUDO</span></h1>
-        <p>O histórico de estudo fica armazenado localmente neste navegador. A gravação é opcional; a transcrição automática pode depender de um serviço oferecido pelo navegador.</p>
+        <p>Seu estudo funciona sem entrar. A gravação é opcional e a transcrição automática pode usar um serviço do navegador.</p>
+        <div id="study-sync">
+          <p id="study-sync-status" role="status" aria-live="polite">Histórico neste dispositivo. Sincronização institucional opcional.</p>
+          <button id="study-signin" class="button dark" type="button" hidden>Entrar com a conta institucional</button>
+          <button id="study-signout" class="button" type="button" hidden>Sair da conta</button>
+          <button id="study-sync-opt" class="button" type="button" hidden>Sincronizar próximas autoavaliações</button>
+          <button id="study-sync-import" class="button" type="button" hidden>Copiar autoavaliações antigas deste navegador</button>
+          <button id="study-sync-retry" class="button" type="button" hidden>Tentar sincronizar novamente</button>
+          <p>Só conceito, unidade, autoavaliação e, quando disponível, data da prática são sincronizados com sua conta. Áudio, transcrição e anotações não são enviados pelo portal. O histórico antigo permanece neste navegador.</p>
+          <details id="study-server-history" hidden><summary>Autoavaliações confirmadas na conta</summary><ul id="study-server-list"></ul></details>
+        </div>
       </div>
       <div id="study-stats" class="stats"></div>
       <div class="study-grid">
@@ -206,7 +216,7 @@
           <div id="unit-stats" class="bar-list"></div>
         </div>
       </div>
-      <button id="clear-history" class="button danger" type="button">Apagar meu histórico</button>
+      <button id="clear-history" class="button danger" type="button">Apagar histórico local</button>
     </section>
 
     <section id="sobre" class="view" aria-labelledby="sobre-titulo">
@@ -232,5 +242,6 @@
   <script src="./data/conceitos.js"></script>
   <script src="./data/leituras.js"></script>
   <script src="./assets/js/app.js"></script>
+  <script type="module" src="./portal/live/voice-study-ui.mjs"></script>
 </body>
 </html>

@@ -17,6 +17,7 @@ const selectedClass=()=>ctx?.classes.find(x=>x.id===cid);
 const isActiveClass=x=>x?.active!==false&&(!x?.status||x.status==='active');
 const canProject=()=>ctx?.admin||selectedClass()?.canProject===true||selectedClass()?.role==='projector';
 const quizEnabled=()=>ctx?.config?.quizEnabled===true;
+const canMonitor=()=>!ctx?.admin&&ctx?.config?.quizMonitorEnabled===true&&selectedClass()?.role==='monitor'&&selectedClass()?.scopes?.includes('quiz')&&isActiveClass(selectedClass());
 const canAnswer=()=>Boolean(ctx&&!ctx.admin&&ctx.activeClassId===cid&&selectedClass()?.role==='student');
 const ts=x=>x?.toMillis?.()??0;
 const nowMs=()=>Date.now();
@@ -39,7 +40,7 @@ async function work(fn){
 function subscribe(){
  clearTimeout(reconnectTimer);reconnectTimer=null;
  sub?.();sub=null;resetClock();scopeVersion++;ownVersion++;ownKey='';stageId='';live=null;synced=false;joined=false;stored=null;counts=null;lastAuto=null;listening=false;
- if(!ctx||!cid||!quizEnabled()||(!ctx.admin&&!canAnswer()&&!canProject())){render();return}
+ if(!ctx||!cid||!quizEnabled()||(!ctx.admin&&!canAnswer()&&!canProject()&&!canMonitor())){render();return}
  const token=scopeVersion;listening=true;
  sub=fb.watchLive(cid,(value,cached)=>{
   if(token!==scopeVersion||!navigator.onLine)return;
@@ -77,7 +78,7 @@ async function refreshCounts(){
  try{const n=await fb.counts(c,v);if(id===refreshId&&cid===c&&live?.runId===v.runId&&live?.stepId===v.stepId){counts=n;const el=document.querySelector('#teacher-counts');if(el)el.textContent=n.answered+' respostas / '+n.participants+' participantes'}}catch(err){if(id===refreshId)counts=null}
 }
 function classChooser(){
- if(!ctx?.admin&&selectedClass()?.role!=='projector')return '';
+ if(!ctx?.admin&&selectedClass()?.role!=='projector'&&!canMonitor())return '';
  if((ctx?.classes.length??0)<2)return '';
  return '<label class="eq-field"><span>Turma</span><select id="class">'+escOptions(ctx.classes.map(x=>[x.id,x.label||x.id]),cid)+'</select></label>';
 }
@@ -124,6 +125,13 @@ function project(){
  }
  show(head('PROJEÇÃO',v?.phase==='result'?'RESULTADOS':'EM QUESTÃO')+classChooser()+body+'<div class="eq-project-tools">'+button('full',document.fullscreenElement?'Sair da tela cheia':'Tela cheia ↗')+'</div>','eq-project');
  chooseClassBindings();drawClock();on('full',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(stage.firstElementChild?.requestFullscreen)await stage.firstElementChild.requestFullscreen();else msg('Tela cheia indisponível neste navegador.');project()}catch{msg('Não foi possível usar tela cheia.')}});
+}
+function monitor(){
+ const v=live, active=synced&&v?.phase==='question', controls=active?actions(button('monitor-close','Encerrar coleta de respostas',true),button('monitor-extend','Prorrogar 30 segundos',false,v.seconds+30>600)):'';
+ show(head('MONITORIA','EM QUESTÃO')+'<div class="eq-grid"><div>'+classChooser()+'<h2>'+e(v?.title||'Sessão da turma')+'</h2><p>'+e(!synced?'Aguardando confirmação do servidor':({lobby:'Aguardando início pelo professor',question:'Respostas abertas',closed:'Aguardando apuração docente',result:'Apuração disponível',finalizing:'Conclusão docente',ended:'Sessão concluída'}[v?.phase]||'Nenhuma sessão ativa'))+'</p>'+(active?phaseLine(v)+timer():'')+(synced&&v?.phase==='result'?bars(v):'')+controls+'</div><div class="eq-rule"><p>A monitoria pode prorrogar a etapa ativa ou encerrar a coleta. A abertura de etapas, a apuração e a publicação dos resultados são atribuições do professor.</p></div></div>');
+ chooseClassBindings();drawClock();
+ on('monitor-extend',()=>work(()=>fb.monitorAction(cid,v,'extend')));
+ on('monitor-close',()=>{if(confirm('Encerrar a coleta de respostas desta etapa?'))work(()=>fb.monitorAction(cid,v,'close'))});
 }
 function admin(){
  const v=live;let controls='';
@@ -237,7 +245,7 @@ function mine(){
 function render(){
  const r=route();
  if(r==='builder'&&editor&&document.forms.metadata)preserveEditor();
- nav.innerHTML=ctx?([['student','Estudante'],['mine','Meus resultados'],...(ctx.admin?[['admin','Professor']]:[]),...(canProject()?[['project','Projeção']]:[])].map(([n,l])=>'<a href="#'+n+'"'+(r===n?' aria-current="page"':'')+'>'+l+'</a>').join('')+'<button type="button" class="secondary" id="logout">Sair</button>'):'';
+ nav.innerHTML=ctx?([['student','Estudante'],['mine','Meus resultados'],...(ctx.admin?[['admin','Professor']]:[]),...(canMonitor()?[['monitor','Monitoria']]:[]),...(canProject()?[['project','Projeção']]:[])].map(([n,l])=>'<a href="#'+n+'"'+(r===n?' aria-current="page"':'')+'>'+l+'</a>').join('')+'<button type="button" class="secondary" id="logout">Sair</button>'):'';
  on('logout',async()=>{if(signingOut)return;signingOut=true;resetPrivateState();msg('Encerrando a sessão…');try{await fb.logout()}catch{msg('Não foi possível confirmar a saída. Entre novamente para usar o portal.')}finally{signingOut=false;render()}});
  if(!ctx){landing();return}
  if(r!=='mine'&&!quizEnabled()){show(head('EM QUESTÃO','EM QUESTÃO')+'<p>O módulo ao vivo não está habilitado.</p>'+actions(link('mine','Meus resultados')));return}
@@ -246,6 +254,7 @@ function render(){
   project();
  }else if(r==='mine')mine();
  else if(r==='student')student();
+ else if(r==='monitor'&&canMonitor())monitor();
  else if(!ctx.admin)show(head('EM QUESTÃO','ACESSO RESTRITO')+'<p>Esta área exige autorização docente.</p>');
  else if(r==='admin')admin();else if(r==='bank'||r==='activate')bankPage(r==='activate');
  else if(r==='builder')builder();else if(r==='import')importPage();else if(r==='history')historyPage();else if(r.startsWith('report/'))reportPage();else admin();
@@ -274,7 +283,7 @@ function resetPrivateState(){
 fb.watchAuth(async user=>{
  const token=resetPrivateState();
  if(!user){msg('');render();return}
- try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');cid=ctx.activeClassId||((ctx.admin||ctx.classes.some(c=>c.role==='projector'))?ctx.classes.find(c=>c.id===requestedClass)?.id:'')||ctx.mainClassId||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
+ try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');cid=ctx.activeClassId||((ctx.admin||ctx.classes.some(c=>c.role==='projector'||c.role==='monitor'&&c.scopes?.includes('quiz')))?ctx.classes.find(c=>c.id===requestedClass)?.id:'')||ctx.mainClassId||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
 });
 addEventListener('hashchange',onRoute);
 addEventListener('online',()=>{if(ctx)subscribe()});

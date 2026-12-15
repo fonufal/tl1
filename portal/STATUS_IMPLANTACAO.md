@@ -181,3 +181,14 @@ Candidato 5f0ceed662f1cb2e3e3ce86954e2b594322a6e09: acompanhamento completo, lin
 ### Auditoria integral após avaliação por pares — 15/12
 
 [Relatório e bloqueios de implantação](AUDITORIA_INTEGRAL_POS_PARES_2026-12-15.md). Candidato 5f0ceed662f1cb2e3e3ce86954e2b594322a6e09: regras candidatas corrompidas na validação de URL e com cauda duplicada; não implantar. Testes de lógica repetidos, banco privado conferido e rotas disponíveis. Novas pendências de ACL, validação de links, liberação concorrente e piloto. Não houve correção de código nesta auditoria, nem alteração operacional ou acionamento do DOT.
+
+## 15/12/2026 — evidências operacionais da prévia isolada
+
+- **APROVADO — baseline do código:** CI [49557135046](https://github.com/fonufal/tl1/actions/runs/49557135046) para a revisão funcional 3ba2d05406d7b00556c6d419340d084800e28dae. A revisão funcional foi preservada; a evolução posterior da branch não foi incorporada ao pacote.
+- **APROVADO — publicação estática isolada:** o [commit 0f10d0b](https://github.com/fonufal/tl1/commit/0f10d0b676568fa2a488cfe4b0b3ecf55a1b519b) mudou exclusivamente 23 arquivos em `_piloto-tl1/`. Os 49 arquivos gerados coincidem byte a byte com o GitHub Pages. Rotas legadas conferidas por HTTP; não se trata de aceite operacional.
+- **APROVADO — infraestrutura e emulador:** plano Spark, provedor Google ativo, domínio oficial autorizado; cópia privada idêntica às regras vigentes. Reconciliação preserva byte a byte a seção legada. Cinco suítes no emulador, incluindo paridade de 11 operações legadas amostradas, Curso, Apresentações e ACL de avaliação por pares, passaram. Regras reconciliadas não publicadas neste marco.
+- **APROVADO — ensaios sintéticos adicionais:** sete verificações de sessão, turma automática, persistência e isolamento no Chromium com Auth/Firestore isolados, mais dois cenários de Frequência. Corrigidas somente expectativas e dados das fixtures em cópia local; código funcional não alterado.
+- **APROVADO — identificação do banco docente:** revisão 2 localizada no Drive privado, íntegra e com acesso exclusivo do proprietário; não importada nem publicada.
+- **NÃO TESTADO — operações reais desta revisão:** login Google das duas contas, downloads e revogação no Drive, integrações e gatilhos Apps Script, importação como rascunho, ensaios em aparelhos físicos e comparação de exportação com SIGAA. O teste institucional de três avaliações por trabalho está **BLOQUEADO** pelas identidades autorizadas em turmas distintas; não reduzir k nem ampliar a lista sem autorização específica.
+
+A chave geral do piloto segue desligada. Não houve corte, alteração do banco ou lançamento no SIGAA. O retorno da prévia estática é um revert circunscrito do commit 0f10d0b; a cópia privada das regras vigentes foi verificada antes de qualquer possível intervenção no Firebase.

@@ -142,3 +142,69 @@ test('Atendimento: piloto não aceita calendário institucional principal',()=>{
  const load=new Function('PropertiesService','bookingSlots',source+'\nreturn cfg_();');
  assert.throws(()=>load({getScriptProperties:()=>({getProperty:()=>JSON.stringify({...pilotFixture,calendarId:pilotFixture.primaryCalendarId})})},()=>[]));
 });
+
+
+// Actual service authorization and media delivery with in-memory Drive/Firestore adapters.
+function privatePdfFixture(){
+ const source=['portal/arquivos/FilesCore.gs','portal/arquivos/Code.gs','portal/arquivos/Acl.gs'].map(p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8')).join('\n');
+ const c={term:'piloto-20261215',pilot:true,ownerEmail:'teacher@example.test',classIds:['piloto-20261215-a','piloto-20261215-b'],testEmails:['reviewer@example.test','author@example.test','outside@example.test'],deliveryFolderId:'deliveries',aclWorkerEnabled:true};
+ const cls=c.classIds[0],act='activity',topic='assigned',uid='author',id='managedpdf',reviewer='reviewer@example.test',author='author@example.test',now=Date.now(),deadline=new Date(now+600000).toISOString(),hash='a'.repeat(64);
+ const root=['portalV2Classes',cls,'presentationActivities',act],rec=new Map(),put=(p,v)=>rec.set(p.join('/'),v),get=p=>rec.get(p.join('/'))??null;
+ const portal={enabled:true,activeTerm:c.term,pilotOnly:true,pilotUntil:deadline,classIds:c.classIds,peerDeliveryEnabled:true,presentationsEnabled:true,peerPrivateViewerEnabled:true};
+ put(['portalV2Config','current'],portal);put(['portalV2Classes',cls],{term:c.term,status:'active'});
+ for(const [user,email] of [['reviewer',reviewer],[uid,author]]){
+  put(['portalV2Offers',c.term,'emailAssignments',email],{active:true,classId:cls});
+  put(['portalV2Classes',cls,'eligibleEmails',email],{active:true,uid:user});
+  put(['portalV2Classes',cls,'members',user],{email});
+ }
+ put(root,{published:true,kind:'delivery',mode:'individual',peerReviewCount:2,peerDeadline:deadline});
+ put([...root,'peerState','current'],{phase:'open',accessVerified:true,generation:1});
+ put([...root,'peerAssignments','reviewer'],{ownTopic:'own',targets:[topic,'another']});
+ put([...root,'submissions',topic],{destination:'drive',format:'pdf',link:'https://drive.google.com/file/d/'+id+'/view',submittedBy:uid});
+ put([...root,'peerAccessReceipts','current'],{kind:'open',deliveryMode:'private-viewer',generation:1,deadline});
+ put(['portalV2Offers',c.term,'fileAcl',id],{fileId:id,term:c.term,binding:{kind:'delivery',cls,act,topic,uid,author},grants:{}});
+ const key=x=>'k:'+x,bytes=Array.from('%PDF-1.4\n%%EOF',x=>x.charCodeAt(0));
+ const meta={id,mimeType:'application/pdf',size:bytes.length,parents:[c.deliveryFolderId],owners:[{emailAddress:c.ownerEmail}],appProperties:{tl1SubmissionKey:key([c.term,cls,act,topic].join('\n')),tl1Uploader:key(uid),tl1Hash:hash}};
+ const perms=[{type:'user',role:'owner',emailAddress:c.ownerEmail},{type:'user',role:'reader',emailAddress:author}];
+ let onFetch=()=>{},fetches=0,payload=bytes,who={uid:'reviewer',email:reviewer},responseCode=200;
+ const adapter={get:(config,token,p)=>get(p),config:()=>c,identify:(config,token)=>{if(token!=='student-token')throw Error('Invalid');return who},perms:()=>perms,key,hash:b=>JSON.stringify(b)===JSON.stringify(bytes)?hash:'b'.repeat(64)};
+ const run=new Function('adapter','Drive','UrlFetchApp','ScriptApp','Utilities',source+'\nget_=adapter.get;config_=adapter.config;identify_=adapter.identify;perms_=adapter.perms;key_=adapter.key;hash_=adapter.hash;return {readPeerPdf,peerPdfContext_,aclDesired_};')(adapter,{Files:{get:()=>meta}},{fetch:()=>{fetches++;onFetch();return {getResponseCode:()=>responseCode,getBlob:()=>({getBytes:()=>payload})}}},{getOAuthToken:()=>'owner-token'},{base64Encode:b=>Buffer.from(b).toString('base64')});
+ return {c,root,topic,cls,act,id,portal,put,get,meta,perms,run,fetches:()=>fetches,fetchHook:f=>onFetch=f,setPayload:x=>payload=x,setWho:x=>who=x,setResponse:x=>responseCode=x,read:(t=topic,token='student-token')=>run.readPeerPdf(token,cls,act,t)};
+}
+test('PDF privado: leitor atribuído recebe bytes sem compartilhar o arquivo',()=>{
+ const f=privatePdfFixture(),r=f.read();assert.equal(r.confirmed,true);assert.match(Buffer.from(r.pdf,'base64').toString(),/^%PDF-/);assert.equal(f.fetches(),1);assert.equal(f.perms.length,2);
+});
+test('PDF privado: conta inválida, alvo próprio e alvo não atribuído são negados antes da leitura',()=>{
+ const f=privatePdfFixture();assert.equal(f.read('assigned','wrong-token').confirmed,false);assert.equal(f.read('own').confirmed,false);assert.equal(f.read('not-assigned').confirmed,false);assert.equal(f.fetches(),0);
+});
+test('PDF privado: turma alheia, prazo, encerramento, flag e recibo antigo bloqueiam leitura',()=>{
+ for(const alter of [
+  f=>f.put(['portalV2Offers',f.c.term,'emailAssignments','reviewer@example.test'],{active:true,classId:f.c.classIds[1]}),
+  f=>f.put(f.root,{published:true,kind:'delivery',mode:'individual',peerReviewCount:2,peerDeadline:new Date(Date.now()-1000).toISOString()}),
+  f=>f.put([...f.root,'peerState','current'],{phase:'closed',generation:1,accessVerified:true}),
+  f=>{f.portal.peerPrivateViewerEnabled=false},
+  f=>f.put([...f.root,'peerAccessReceipts','current'],{kind:'open',generation:1,deadline:f.portal.pilotUntil})
+ ]){const f=privatePdfFixture();alter(f);assert.equal(f.read().confirmed,false);assert.equal(f.fetches(),0)}
+});
+test('PDF privado: arquivo incorreto, ACL extra, autor revogado e tamanho inválido bloqueiam leitura',()=>{
+ for(const alter of [
+  f=>{f.meta.parents=['unrelated']},
+  f=>{f.meta.appProperties.tl1Uploader='different'},
+  f=>{f.meta.owners=[{emailAddress:'outside@example.test'}]},
+  f=>{f.meta.size=11*1024*1024},
+  f=>f.perms.push({type:'user',role:'reader',emailAddress:'reviewer@example.test'}),
+  f=>f.put(['portalV2Offers',f.c.term,'emailAssignments','author@example.test'],{active:false,classId:f.cls})
+ ]){const f=privatePdfFixture();alter(f);assert.equal(f.read().confirmed,false);assert.equal(f.fetches(),0)}
+});
+test('PDF privado: falha de rede, conteúdo modificado e revogação durante leitura não retornam bytes',()=>{
+ for(const alter of [
+  f=>f.setResponse(403),
+  f=>f.setPayload(Array.from('%PDF-1.4\nMODIFICADO\n%%EOF',x=>x.charCodeAt(0))),
+  f=>f.fetchHook(()=>f.put([...f.root,'peerState','current'],{phase:'closed',generation:1,accessVerified:true}))
+ ]){const f=privatePdfFixture();alter(f);const r=f.read();assert.equal(r.confirmed,false);assert.equal(r.pdf,undefined);assert.equal(f.fetches(),1)}
+});
+test('Reconciliação de arquivos de pares não oferece concessões diretas',()=>{
+ const f=privatePdfFixture(),row=f.get(['portalV2Offers',f.c.term,'fileAcl',f.id]);
+ row.peerReaders=[{uid:'reviewer',email:'reviewer@example.test'}];
+ assert.deepEqual(f.run.aclDesired_(f.c,'owner-token',row,f.portal),{base:[f.c.ownerEmail,'author@example.test'],desired:[]});
+});

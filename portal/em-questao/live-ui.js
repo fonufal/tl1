@@ -283,7 +283,7 @@ function resetPrivateState(){
 fb.watchAuth(async user=>{
  const token=resetPrivateState();
  if(!user){msg('');render();return}
- try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');cid=ctx.activeClassId||((ctx.admin||ctx.classes.some(c=>c.role==='projector'||c.role==='monitor'&&c.scopes?.includes('quiz')))?ctx.classes.find(c=>c.id===requestedClass)?.id:'')||ctx.mainClassId||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
+ try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');const target=ctx.classes.find(c=>c.id===requestedClass),requestedStaff=route()==='monitor'&&target?.role==='monitor'&&target.scopes?.includes('quiz')&&ctx.config.quizMonitorEnabled===true||route()==='project'&&target?.role==='projector';cid=(ctx.admin||requestedStaff?target?.id:null)||ctx.activeClassId||ctx.mainClassId||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
 });
 addEventListener('hashchange',onRoute);
 addEventListener('online',()=>{if(ctx)subscribe()});

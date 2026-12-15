@@ -1,5 +1,5 @@
 import * as fb from './live-store.js';
-import {ABC,CONF,TYPES,escapeHtml as e,validatePackage,moveStep,csv,controllerWork} from './model.mjs';
+import {ABC,CONF,TYPES,escapeHtml as e,validateBatch,validatePackage,moveStep,csv,controllerWork} from './model.mjs';
 const stage=document.querySelector('#stage'),nav=document.querySelector('#live-nav'),status=document.querySelector('#live-status');
 let ctx=null, cid='', live=null, synced=false, sub, scopeVersion=0, ownVersion=0, ownKey='', joined=false, stored=null, selected=null, confidence='', waiting=false, lastAuto='', listening=false, bank=[], listing=[], editor=null, stageId='', history=[], detail=null, report=null, counts=null, refreshId=0;
 const empty=()=>({version:1,title:'',unit:'',source:'',questions:[],steps:[]});
@@ -185,15 +185,21 @@ function builder(){
  on('save-draft',()=>work(async()=>{preserveEditor();validatePackage(p);await fb.saveVersion(p,editor.seconds,editor.scope,editor.previous);editor=null;msg('Rascunho confirmado no banco privado.');setRoute('bank')}));
 }
 function importPage(){
- show(head('ÁREA DOCENTE','IMPORTAR')+'<div class="eq-grid"><div><h2>Atividade preparada fora do portal</h2><p>Cole um pacote JSON v1 ou selecione o arquivo. Nada é salvo antes da revisão.</p><label class="eq-field"><span>Arquivo JSON</span><input type="file" id="file" accept=".json,application/json"></label><label class="eq-field"><span>JSON da atividade</span><textarea id="json" rows="13"></textarea></label>'+actions(button('verify-json','Conferir importação ↗',true),link('builder','Montar manualmente'))+'</div><div id="import-preview"><h2>Conferência antes de salvar</h2><p>Nenhum pacote conferido.</p></div></div>');
+ show(head('ÁREA DOCENTE','IMPORTAR')+'<div class="eq-grid"><div><h2>Atividade preparada fora do portal</h2><p>Cole um pacote JSON v1 ou um lote docente de atividades. Nada é salvo antes da conferência.</p><label class="eq-field"><span>Arquivo JSON</span><input type="file" id="file" accept=".json,application/json"></label><label class="eq-field"><span>JSON da atividade</span><textarea id="json" rows="13"></textarea></label>'+actions(button('verify-json','Conferir importação ↗',true),link('builder','Montar manualmente'))+'</div><div id="import-preview"><h2>Conferência antes de salvar</h2><p>Nenhum pacote conferido.</p></div></div>');
  const input=document.querySelector('#json'), target=document.querySelector('#import-preview');
  let pending=null;
  const reset=()=>{pending=null;target.innerHTML='<h2>Conferência antes de salvar</h2><p>Nenhum pacote conferido.</p>'};
  input.oninput=reset;
- document.querySelector('#file').onchange=async ev=>{reset();const f=ev.target.files?.[0];if(!f)return;if(f.size>150000){msg('O pacote excede 150 kB.');return}input.value=await f.text();reset()};
+ document.querySelector('#file').onchange=async ev=>{reset();const f=ev.target.files?.[0];if(!f)return;if(f.size>750000){msg('O arquivo excede 750 kB.');return}input.value=await f.text();reset()};
  on('verify-json',()=>{
   reset();msg('');
-  try{if(new TextEncoder().encode(input.value).length>150000)throw Error('O pacote excede 150 kB.');const pkg=JSON.parse(input.value), steps=validatePackage(pkg);pending=pkg;
+  try{if(new TextEncoder().encode(input.value).length>750000)throw Error('O arquivo excede 750 kB.');const pkg=JSON.parse(input.value);
+   if(pkg?.format==='tl1-em-questao-batch-v1'){
+    const batch=validateBatch(pkg);pending=batch;
+    target.innerHTML='<h2>Lote docente · '+e(batch.activities.length)+' atividades</h2><p>TODAS · rascunhos privados · nenhuma publicação automática</p><div class="eq-list">'+batch.activities.map(p=>'<div><div><strong>'+e(p.title)+'</strong><small>'+e(p.questions.length)+' questões · '+e(p.steps.length)+' etapas</small><details><summary>Conferir conteúdo e gabarito</summary>'+p.questions.map(q=>'<p>'+e(q.prompt)+'</p><ol type="A">'+q.options.map(o=>'<li>'+e(o)+'</li>').join('')+'</ol><p>Resposta esperada: '+ABC[q.correct]+' — '+e(q.explanation)+'</p><small>'+e(q.source)+'</small>').join('')+'</details></div></div>').join('')+'</div>'+actions(button('save-batch','Importar como rascunhos ↗',true))+'<p class="eq-note">Lote retomável; não aprova nem ativa. Validação estrutural não substitui revisão acadêmica.</p>';
+    on('save-batch',()=>work(async()=>{if(pending!==batch||!ctx?.admin||!confirm('Importar todos como rascunhos privados?'))return;const result=await fb.saveBatchDrafts(batch,x=>msg(x.added+' novos, '+x.unchanged+' existentes / '+x.total+' atividades.'));pending=null;msg(result.added+' rascunhos importados; '+result.unchanged+' existentes. Nenhum publicado.');await loadBank();setRoute('bank')}));return;
+   }
+   const steps=validatePackage(pkg);pending=pkg;
    target.innerHTML='<h2>'+e(pkg.title)+'</h2><div class="eq-list">'+steps.map(s=>'<div><div><strong>'+e(TYPES[s.type])+'</strong><p>'+e(s.prompt)+'</p><ol type="A">'+s.options.map(o=>'<li>'+e(o)+'</li>').join('')+'</ol><p>Resposta esperada: '+ABC[s.correct]+'</p><p>'+e(s.explanation)+'</p></div></div>').join('')+'</div>'+actions(button('edit-json','Revisar no construtor ↗',true))+'<p class="eq-note">Validação estrutural. Verifique fontes e conteúdo.</p>';
    on('edit-json',()=>{if(!pending)return;draftFrom(null);editor.pkg=pending;setRoute('builder')});
   }catch(err){emitError(err)}

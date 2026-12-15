@@ -83,6 +83,7 @@ try{
 
  await phone.goto(url+'#peer/a/atividade');
  await phone.getByRole('button',{name:'Abrir PDF privado ↗',exact:true}).waitFor();
+ assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'A tela de avaliação excede o viewport móvel');
  assert.equal(await phone.locator('a[href*="drive.google.com/file"]').count(),0);
  await phone.getByRole('button',{name:'Abrir PDF privado ↗',exact:true}).click();
  await phone.waitForFunction(()=>window.__tl1FileAction?.action==='peer-view');

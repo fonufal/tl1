@@ -192,3 +192,10 @@ Candidato 5f0ceed662f1cb2e3e3ce86954e2b594322a6e09: acompanhamento completo, lin
 - **NÃO TESTADO — operações reais desta revisão:** login Google das duas contas, downloads e revogação no Drive, integrações e gatilhos Apps Script, importação como rascunho, ensaios em aparelhos físicos e comparação de exportação com SIGAA. O teste institucional de três avaliações por trabalho está **BLOQUEADO** pelas identidades autorizadas em turmas distintas; não reduzir k nem ampliar a lista sem autorização específica.
 
 A chave geral do piloto segue desligada. Não houve corte, alteração do banco ou lançamento no SIGAA. O retorno da prévia estática é um revert circunscrito do commit 0f10d0b; a cópia privada das regras vigentes foi verificada antes de qualquer possível intervenção no Firebase.
+
+
+## 15/12/2026 — preparação da implantação assistida
+
+Autorizada transição progressiva, sem reabrir homologações já aprovadas. Revisão técnica de origem `1eb1c30293731c75ea5647a922855bae3c522e30`, [CI 89](https://github.com/fonufal/tl1/actions/runs/49662058207) aprovado integralmente. A branch de implantação preserva as alterações de main na prévia e o registro corrente de status, sem sobrescrever o piloto. Referência de retorno do código publicado: `e74c720d0c0ed38a5376a9b466634dcc36aa9cd0`, branch `backup/portal-pre-implantacao-20261215`. Esta preparação NÃO é implantação no Firebase nem publicação oficial.
+
+Seguir [procedimento de implantação assistida](IMPLANTACAO_ASSISTIDA.md). Sem custos adicionais, sem importar contas fictícias, sem apagar registros legados, sem conceder acesso indiscriminado. O corte depende da comparação atual das Rules e configuração do Firebase de produção, backup privado verificado e validação dos serviços efetivamente configurados. Não confundir testes automatizados com consentimento Google ou aceite operacional. Atendimento e QR permanecem desativados até configuração e ensaio mínimo; publicação automática de PDF requer conferência de permissões e confirmação de primeira publicação. Monitorar Safari e compatibilidade residual no uso assistido.

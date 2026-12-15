@@ -26,11 +26,13 @@ export function resolvedMemberName(rosterName,googleName){
  if(typeof googleName==='string'&&googleName.length>0&&googleName.length<=120)return googleName;
  return 'Estudante';
 }
-export async function context(){
- const u=user(), token=await u.getIdTokenResult(true), email=normalizeEmail(token.claims.email);
+export async function context(options={}){
+ const u=user(), assertActor=()=>{if(auth.currentUser?.uid!==u.uid)throw Error('A sessão mudou.');};
+ const stage=name=>{assertActor();try{if(typeof options?.onStage==='function')options.onStage(name)}catch(_){/* progress is not authorization */}};
+ stage('token');const token=await u.getIdTokenResult(true), email=normalizeEmail(token.claims.email);assertActor();
  if(!email||u.emailVerified!==true||token.claims.email_verified!==true||token.signInProvider!=='google.com')throw Error('Use uma conta Google verificada.');
- const [adminSnap,cfg]=await Promise.all([getDocFromServer(doc(db,'admins',u.uid)),getDocFromServer(doc(db,'portalV2Config','current'))]);
- const admin=adminSnap.data()?.active===true;
+ stage('config');const [adminSnap,cfg]=await Promise.all([getDocFromServer(doc(db,'admins',u.uid)),getDocFromServer(doc(db,'portalV2Config','current'))]);
+ assertActor();const admin=adminSnap.data()?.active===true;
  if(!cfg.exists()||cfg.data().enabled!==true)throw Error('O acesso ao portal ainda não está disponível.');
  const config=cfg.data(),ids=config.classIds,term=config.activeTerm;
  const pilotPath=typeof location!=='undefined'&&location.pathname.includes('/_piloto-tl1/');
@@ -42,28 +44,29 @@ export async function context(){
  if(!Array.isArray(ids)||ids.length>30||ids.some(id=>!validKey(id))||new Set(ids).size!==ids.length)throw Error('Configuração de turmas inválida.');
  const classes=[];
  if(admin){
-  for(const id of ids){const c=await getDocFromServer(cls(id));if(c.exists())classes.push({id,...c.data(),role:'admin',scopes:[],canProject:true})}
-  return {uid:u.uid,admin,classes,email,config,mainClassId:classes.find(c=>c.status!=='archived')?.id??classes[0]?.id??null,activeClassId:null,isStudent:false};
+  stage('classes');for(const id of ids){const c=await getDocFromServer(cls(id));if(c.exists())classes.push({id,...c.data(),role:'admin',scopes:[],canProject:true})}
+  stage('ready');return {uid:u.uid,admin,classes,email,config,mainClassId:classes.find(c=>c.status!=='archived')?.id??classes[0]?.id??null,activeClassId:null,isStudent:false};
  }
- const assignment=validKey(term)?(await getDocFromServer(rosterIndex(term,email))).data():null;
+ stage('assignment');const assignment=validKey(term)?(await getDocFromServer(rosterIndex(term,email))).data():null;
  const activeClassId=assignment?.active===true&&ids.includes(assignment.classId)?assignment.classId:null;
- const inbox=await Promise.all(ids.map(async id=>{
+ stage('roles');const inbox=await Promise.all(ids.map(async id=>{
   const [grant,own]=await Promise.all([getDocFromServer(cls(id,'roles',u.uid)),getDocFromServer(member(id,u.uid))]);
   return {id,grant:grant.data(),own:own.data()};
  }));
  let student=null;
  for(const {id,grant,own} of inbox){
+  assertActor();
   if(grant?.active===true&&grant.email===email&&['monitor','projector'].includes(grant.role)){
    const scopes=Array.isArray(grant.scopes)?grant.scopes.filter(x=>['presentations','attendance','quiz'].includes(x)):[];
    if(grant.role==='projector'||scopes.length){
-    const c=await getDocFromServer(cls(id));if(c.exists())classes.push({id,...c.data(),role:grant.role,scopes,canProject:grant.role==='projector'});
+    stage('classes');const c=await getDocFromServer(cls(id));if(c.exists())classes.push({id,...c.data(),role:grant.role,scopes,canProject:grant.role==='projector'});
     continue;
    }
   }
   if(id===activeClassId){
    const er=cls(id,'eligibleEmails',email),mr=member(id,u.uid),key=rosterIndex(term,email);
-   await runTransaction(db,async tx=>{
-    const [i,en,me]=await Promise.all([tx.get(key),tx.get(er),tx.get(mr)]);
+   stage('binding');await runTransaction(db,async tx=>{
+    assertActor();const [i,en,me]=await Promise.all([tx.get(key),tx.get(er),tx.get(mr)]);assertActor();
     if(i.data()?.active!==true||i.data().classId!==id||en.data()?.active!==true||(en.data().uid&&en.data().uid!==u.uid))throw noAccess();
     if(me.exists()&&(me.data().email!==email||en.data().uid!==u.uid))throw noAccess();
     if(!me.exists()){
@@ -71,21 +74,21 @@ export async function context(){
      tx.set(mr,{name:resolvedMemberName(en.data().name,token.claims.name),email,boundAt:serverTimestamp()});
     }else if(!me.data().name){tx.update(mr,{name:resolvedMemberName(en.data().name,token.claims.name)});}
    });
-   const [confirmed,c,en]=await Promise.all([getDocFromServer(mr),getDocFromServer(cls(id)),getDocFromServer(er)]);
-   if(!c.exists()||c.data().term!==term||!activeClass(c.data())||confirmed.data()?.email!==email||en.data()?.uid!==u.uid)throw noAccess();
+   stage('confirmation');const [confirmed,c,en]=await Promise.all([getDocFromServer(mr),getDocFromServer(cls(id)),getDocFromServer(er)]);
+   assertActor();if(!c.exists()||c.data().term!==term||!activeClass(c.data())||confirmed.data()?.email!==email||en.data()?.uid!==u.uid||en.data()?.active!==true)throw noAccess();
    const names=[en.data().name,confirmed.data().name,u.displayName];
    const name=names.find(x=>typeof x==='string'&&x.trim())?.trim().slice(0,120)||'';
    student={id,...c.data(),role:'student',scopes:[],canProject:false,name};
    continue;
   }
   if(own?.email===email&&own.historicalAccess===true){
-   const c=await getDocFromServer(cls(id));
+   stage('classes');const c=await getDocFromServer(cls(id));
    if(c.exists()&&c.data().status==='archived')classes.push({id,...c.data(),role:'historical',scopes:[],canProject:false});
   }
  }
  if(student)classes.unshift(student);
  if(!classes.length)throw noAccess();
- return {uid:u.uid,admin,classes,email,config,activeClassId:student?.id??null,mainClassId:student?.id??classes.find(c=>['monitor','projector'].includes(c.role))?.id??classes[0]?.id??null,isStudent:Boolean(student)};
+ stage('ready');return {uid:u.uid,admin,classes,email,config,activeClassId:student?.id??null,mainClassId:student?.id??classes.find(c=>['monitor','projector'].includes(c.role))?.id??classes[0]?.id??null,isStudent:Boolean(student)};
 }
 export function watchLive(classId,next,error){return onSnapshot(current(classId),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache||s.metadata.hasPendingWrites){next(null,true);return}next(s.exists()?s.data():null,false)},error)}
 export async function saveDraft(pkg,seconds=90,scope='TODAS'){

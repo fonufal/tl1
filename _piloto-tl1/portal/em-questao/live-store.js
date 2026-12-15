@@ -1,11 +1,13 @@
 import * as api from '../live/firebase.js';
 import {doc,collection,query,where,getDocFromServer,getDocsFromServer,getCountFromServer,updateDoc,runTransaction,writeBatch,serverTimestamp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import {validateBatch,canonicalBatchValue,validatePackage,safePublicStep,aggregateSafe,pairedSafe,privateDetail,summaryFor} from './model.mjs';
+import {validateBatch,canonicalBatchValue,normalizedActivityTitle,validatePackage,safePublicStep,aggregateSafe,pairedSafe,privateDetail,summaryFor} from './model.mjs';
 export {context,watchAuth,login,logout,watchLive,extend,history} from '../live/firebase.js';
 const {db,auth}=api;
 const cls=(id,...p)=>doc(db,'portalV2Classes',id,...p), coll=(id,...p)=>collection(db,'portalV2Classes',id,...p);
 const live=id=>cls(id,'quizLive','current'), run=(id,r)=>cls(id,'quizRuns',r);
 const bank=collection(db,'portalV2Activities');
+async function sha256(value){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))).map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function titleRef(title){return doc(db,'portalV2ActivityTitles',await sha256(normalizedActivityTitle(title)))}
 const own=()=>{if(!auth.currentUser)throw Error('Faça login.');return auth.currentUser.uid};
 export const listActivities=api.listActivities;
 export const getJoined=async(cid,v)=>(await getDocFromServer(cls(cid,'quizRuns',v.runId,'participants',own()))).exists();
@@ -40,9 +42,12 @@ export async function saveVersion(pkg,defaultSeconds,scope,previousId=null){
  validatePackage(pkg);
  if(!Number.isInteger(defaultSeconds)||defaultSeconds<10||defaultSeconds>600)throw Error('Tempo padrão deve ficar entre 10 e 600 segundos.');
  if(typeof scope!=='string'||!scope)throw Error('Turma inválida.');
- const ref=doc(bank);
+ const actor=own(),ref=doc(bank),title=await titleRef(pkg.title);
+ const existing=await listActivities();assertActor(actor);
+ const prior=previousId?existing.find(x=>x.id===previousId):null;
+ if(existing.some(x=>normalizedActivityTitle(x.package?.title)===normalizedActivityTitle(pkg.title)&&(!prior||(x.seriesId||x.id)!==(prior.seriesId||prior.id))))throw Error('Já existe outra série com este título. Edite a série existente.');
  await runTransaction(db,async tx=>{
-  let seriesId=ref.id,version=1;
+  assertActor(actor);const titleSnap=await tx.get(title);let seriesId=ref.id,version=1;
   if(previousId){
    const previous=(await tx.get(doc(bank,previousId))).data();if(!previous)throw Error('Versão anterior não encontrada.');
    seriesId=previous.seriesId||previousId;
@@ -50,8 +55,10 @@ export async function saveVersion(pkg,defaultSeconds,scope,previousId=null){
    const series=seriesId===previousId?previous:(await tx.get(seriesRef)).data();
    if(!series)throw Error('Série de versões não encontrada.');
    version=Math.max(series.latestVersion||1,previous.version||1)+1;
+   if(titleSnap.exists()&&titleSnap.data().seriesId!==seriesId)throw Error('Título já utilizado em outra série.');
    tx.update(seriesRef,{latestVersion:version});
-  }
+  }else if(titleSnap.exists())throw Error('Título já utilizado.');
+  if(!titleSnap.exists())tx.set(title,{seriesId,createdAt:serverTimestamp()});
   tx.set(ref,{package:pkg,defaultSeconds,scope,status:'draft',seriesId,version,previousVersionId:previousId,createdAt:serverTimestamp(),createdBy:own(),...(!previousId?{latestVersion:1}:{})});
  });
  return ref.id;
@@ -206,18 +213,20 @@ export async function saveBatchDrafts(raw,onProgress=()=>{}){
  if(!profile.admin)throw Error('Importação restrita ao docente.');
  const key=p=>canonicalBatchValue({package:p,scope:batch.scope,defaultSeconds:batch.defaultSeconds});
  const existing=await listActivities();assertActor(actor);
- const norm=s=>String(s??'').trim().toLocaleLowerCase('pt-BR');
+ const norm=normalizedActivityTitle;
  const match=(row,p)=>row.scope===batch.scope&&row.defaultSeconds===batch.defaultSeconds&&key(row.package)===key(p);
  for(const p of batch.activities){const rows=existing.filter(x=>norm(x.package?.title)===norm(p.title));if(rows.length&&!rows.some(x=>match(x,p)))throw Error('Já há outra versão com o título '+p.title+'. Revise no banco antes de importar.');}
  let added=0,unchanged=0;
  for(const p of batch.activities){
   assertActor(actor);
   if(existing.some(x=>match(x,p))){unchanged++;onProgress({added,unchanged,total:batch.activities.length});continue}
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key(p))))).map(x=>x.toString(16).padStart(2,'0')).join('');
-  const ref=doc(bank,'eqbatch-'+hash);
+  const hash=await sha256(key(p));
+  const ref=doc(bank,'eqbatch-'+hash),title=await titleRef(p.title);
   const result=await runTransaction(db,async tx=>{
-   assertActor(actor);const x=await tx.get(ref);assertActor(actor);
-   if(x.exists()){if(!match(x.data(),p))throw Error('Conflito de versão.');return false}
+   assertActor(actor);const [x,t]=await Promise.all([tx.get(ref),tx.get(title)]);assertActor(actor);
+   if(t.exists()&&t.data().seriesId!==ref.id)throw Error('Título já associado a outra série.');
+   if(x.exists()){if(!match(x.data(),p))throw Error('Conflito de versão.');if(!t.exists())tx.set(title,{seriesId:ref.id,createdAt:serverTimestamp()});return false}
+   if(!t.exists())tx.set(title,{seriesId:ref.id,createdAt:serverTimestamp()});
    tx.set(ref,{package:p,defaultSeconds:batch.defaultSeconds,scope:batch.scope,status:'draft',seriesId:ref.id,version:1,previousVersionId:null,createdAt:serverTimestamp(),createdBy:actor,latestVersion:1});return true;
   });
   assertActor(actor);const confirmed=(await getDocFromServer(ref)).data();assertActor(actor);

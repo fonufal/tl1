@@ -14,26 +14,28 @@ export function presentationTargets(ctx,scope='TODAS'){
  return targets;
 }
 export function activityInput(x){
- if(!str(x.name,180)||!str(x.instructions,6000)||!['oral','delivery'].includes(x.kind)||!['individual','group'].includes(x.mode)||!['pdf','link','both'].includes(x.format)||!bounded(x.seconds,60,1800)||!bounded(x.ratingSeconds,10,300)||!Array.isArray(x.topics)||x.topics.length<1||x.topics.length>180||x.topics.some(t=>!str(t,500)))throw Error('Preencha todos os campos e informe de 1 a 180 tópicos.');
+ if(!str(x.name,180)||!str(x.instructions,6000)||!['oral','delivery'].includes(x.kind)||!['individual','group'].includes(x.mode)||!['pdf','link','both'].includes(x.format)||!bounded(x.seconds,60,1800)||!bounded(x.ratingSeconds,10,300)||!Array.isArray(x.topics)||(x.topics.length<1&&!(x.kind==='delivery'&&x.mode==='individual'&&x.peer===true))||x.topics.length>180||x.topics.some(t=>!str(t,500)))throw Error('Preencha todos os campos e informe de 1 a 180 tópicos.');
  const topics=x.topics.map(t=>t.trim());
  if(new Set(topics.map(t=>t.normalize('NFKC').toLocaleLowerCase('pt-BR'))).size!==topics.length)throw Error('Remova tópicos duplicados.');
- if(x.date&&!/^\d{4}-\d{2}-\d{2}$/.test(x.date))throw Error('Data inválida.');
+ if(x.date&&(!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!Number.isFinite(Date.parse(x.date+'T00:00:00Z'))||new Date(x.date+'T00:00:00Z').toISOString().slice(0,10)!==x.date))throw Error('Data civil inválida.');
  if(x.kind==='delivery'&&(!Number.isFinite(x.deadlineMillis)||x.deadlineMillis<=0))throw Error('Informe o prazo de entrega.');
- return {name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
+ const peerDelivery=x.kind==='delivery'&&x.peer===true,peerReviewCount=peerDelivery?Number(x.peerReviewCount??3):0;
+ if(peerDelivery&&(!bounded(peerReviewCount,1,10)||x.mode!=='individual'||!Number.isFinite(x.peerDeadlineMillis)||x.peerDeadlineMillis<=x.deadlineMillis))throw Error('Avaliação de entregas: atividade individual, 1 a 10 avaliações e prazo posterior à entrega.');
+ return {commonDelivery:peerDelivery&&topics.length===0,peerReviewCount,peerDeadlineMillis:peerReviewCount?x.peerDeadlineMillis:null,name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
 }
 export function restrictedLink(input,format='link'){
- let url;
- try{url=new URL(input.trim());}catch{throw Error('Informe um endereço HTTPS do Drive institucional ou do SIGAA.');}
- const host=url.hostname.toLowerCase();
- if(url.protocol!=='https:'||url.username||url.password||url.port||input.length>2048||!['drive.google.com','docs.google.com','sigaa.sig.ufal.br','sigaa.ufal.br'].includes(host))throw Error('Use somente link HTTPS do Drive ou SIGAA, com acesso restrito.');
- if(format==='pdf'){
-  const id=host==='drive.google.com'?(url.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{1,160})(?:\/(?:view|preview|edit))?\/?$/)?.[1]??(url.pathname==='/open'?url.searchParams.get('id'):null)):null;
-  if(!id||!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Para PDF, use o link privado do arquivo no Drive, ou registre uma entrega já feita no SIGAA.');
-  // Save only the canonical identifier; URL sharing parameters are not authorization.
+ let u;try{u=new URL(String(input).trim())}catch{throw Error('Informe o endereço HTTPS do arquivo.')}
+ if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>2048)throw Error('Informe um endereço HTTPS de arquivo.');
+ if(u.hostname==='drive.google.com'){
+  const id=u.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{1,160})(?:\/(?:view|preview|edit))?\/?$/)?.[1]??(u.pathname==='/open'?u.searchParams.get('id'):null);
+  if(!id||!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Compartilhe o arquivo, não a pasta.');
   return 'https://drive.google.com/file/d/'+id+'/view';
  }
- if(host==='drive.google.com'&&!/^\/(?:file\/d\/[A-Za-z0-9_-]+(?:\/.*)?|open)$/.test(url.pathname))throw Error('Compartilhe o arquivo, não a pasta.');
- return url.href;
+ if(format==='link'&&u.hostname==='docs.google.com'){
+  const m=u.pathname.match(/^\/(document|presentation|spreadsheets)\/d\/([A-Za-z0-9_-]{1,160})(?:\/(?:edit|view|preview|present))?\/?$/);
+  if(m)return 'https://docs.google.com/'+m[1]+'/d/'+m[2]+'/edit';
+ }
+ throw Error('Use o arquivo do Drive ou Docs; entregas no SIGAA usam referência separada.');
 }
 export function voteSummary(votes,expected){
  const scores=votes.filter(v=>validGrade(v.score)).map(v=>v.score);
@@ -50,3 +52,16 @@ export function remaining(openedAtMs,seconds,now=Date.now()){
 }
 function csvCell(v){return '"'+String(v??'').replace(/^[\s\uFEFF]*[=+\-@\t\r\n]/,"'$&").replace(/"/g,'""')+'"';}
 export function toCsv(rows){return '\ufeff'+rows.map(row=>row.map(csvCell).join(';')).join('\r\n');}
+
+export function externalDeliveryLink(input){
+ let u;try{u=new URL(String(input).trim())}catch{throw Error('Informe um link HTTPS válido.')}
+ if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>2048||!u.hostname.includes('.')||/^(?:localhost|.*\.(?:local|internal))$/i.test(u.hostname)||/^[\d.]+$/.test(u.hostname))throw Error('Use um endereço HTTPS de arquivo ou vídeo.');
+ if(['youtube.com','www.youtube.com','m.youtube.com','youtu.be'].includes(u.hostname)){
+  const v=u.hostname==='youtu.be'?u.pathname.match(/^\/([A-Za-z0-9_-]{11})\/?$/)?.[1]:u.pathname==='/watch'?u.searchParams.get('v'):u.pathname.match(/^\/(?:shorts|live)\/([A-Za-z0-9_-]{11})\/?$/)?.[1];
+  if(!v||!/^[A-Za-z0-9_-]{11}$/.test(v))throw Error('Informe o endereço de um vídeo do YouTube.');
+  return 'https://www.youtube.com/watch?v='+v;
+ }
+ if(['drive.google.com','docs.google.com'].includes(u.hostname))return restrictedLink(u.href,'link');
+ if(['sigaa.sig.ufal.br','sigaa.ufal.br'].includes(u.hostname))throw Error('A referência SIGAA não é um arquivo acessível aos colegas.');
+ return u.href;
+}

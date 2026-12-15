@@ -1,3 +1,4 @@
+import {openPrivateFiles} from '../live/files-bridge.mjs';
 import {listCourseLessons,listCourseDrafts,saveCourseDraft,publishCourseDraft,findCourseDraftForImport} from './course-api.mjs';
 import {downloadUrl,normalizeDraft,courseClassAllowed,decodeCourseHandoff} from './course-core.mjs';
 const make=(tag,text='')=>{const el=document.createElement(tag);el.textContent=text;return el};
@@ -73,6 +74,11 @@ function adminModules(host,profile){
  const acl=labelCheck(below,'Conferi que o PDF final é o correto, o Drive está restrito e o endereço funciona nas contas autorizadas e falha nas não autorizadas.');
  const confirm=labelCheck(below,'Confirmo a publicação desta revisão para as turmas marcadas.');
  const publish=button('Publicar nas turmas marcadas');publish.className='primary';below.append(publish);below.hidden=true;
+ const verifyPublish=button('Verificar PDF no Drive e publicar ↗');verifyPublish.className='primary';verifyPublish.hidden=profile.config?.courseVerifyEnabled!==true;below.append(verifyPublish);
+ const aclPolicy=make('p','A publicação do PDF está bloqueada até a verificação de permissões do Drive ser habilitada.');aclPolicy.hidden=true;below.append(aclPolicy);
+ verifyPublish.onclick=async()=>{if(busy||!stored||below.hidden||!confirm.checked){say('Confirme a publicação do rascunho salvo.');return}
+  busyState(true);try{const targetIds=[...targets.querySelectorAll('input:checked')].map(x=>x.value);await openPrivateFiles('course',{payload:JSON.stringify({term:stored.term,scope:stored.scope,lessonId:stored.lessonId,revision:stored.revision,targetIds})})}
+  catch(e){say(e.message||'Serviço indisponível.');busyState(false)}};
  const status=make('p');status.setAttribute('role','status');section.append(form,below,status);host.replaceChildren(section);
  const active=profile.classes.filter(c=>(c.status??'active')==='active'&&courseClassAllowed(profile.config,c));
  for(const t of [...new Set(active.map(c=>c.term))].sort().reverse())option(term,t,t);
@@ -85,6 +91,10 @@ function adminModules(host,profile){
  }
  function setDraft(d){
   stored=d?.revision?d:null;below.hidden=!stored;acl.checked=confirm.checked=false;
+  const hasPdf=!!stored?.pdfId,auto=hasPdf&&profile.config?.courseVerifyEnabled===true;
+  const manual=hasPdf&&!auto&&profile.config?.courseManualAclAllowed===true;
+  verifyPublish.hidden=!auto;publish.hidden=hasPdf&&!manual;acl.parentElement.hidden=!manual;
+  aclPolicy.hidden=!hasPdf||auto||manual;
   if(!d){id.value=date.value=time.value=unit.value=title.value=description.value=reading.value=pdf.value=original.value='';state.value='prevista'}
   else{
    scope.value=d.scope;id.value=d.lessonId;date.value=d.date;time.value=d.completedTime;
@@ -96,7 +106,7 @@ function adminModules(host,profile){
   targets.replaceChildren();
   if(stored){
    const cs=active.filter(c=>c.term===stored.term&&(stored.scope==='TODAS'||stored.scope===c.id));
-   for(const c of cs){const check=labelCheck(targets,c.label||c.id);check.value=c.id;check.checked=stored.scope!=='TODAS'}
+   for(const c of cs){const check=labelCheck(targets,c.label||c.id);check.value=c.id;check.checked=true}
   }
  }
  async function load(){
@@ -147,7 +157,7 @@ function adminModules(host,profile){
   finally{busyState(false)}
  };
  function busyState(value){
-  busy=value;save.disabled=publish.disabled=term.disabled=drafts.disabled=importBtn.disabled=value;
+  busy=value;save.disabled=publish.disabled=verifyPublish.disabled=term.disabled=drafts.disabled=importBtn.disabled=value;
  }
  form.onsubmit=async e=>{
   e.preventDefault();if(busy)return;busyState(true);
@@ -163,6 +173,7 @@ function adminModules(host,profile){
  };
  publish.onclick=async()=>{
   if(busy||!stored||below.hidden||!confirm.checked){say('Confirme a publicação do rascunho salvo.');return}
+  if(stored.pdfId&&(profile.config?.courseVerifyEnabled===true||profile.config?.courseManualAclAllowed!==true)){say('Use o fluxo autorizado de verificação das permissões.');return}
   busyState(true);
   try{
    const targetIds=[...targets.querySelectorAll('input:checked')].map(x=>x.value);

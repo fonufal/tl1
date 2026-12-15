@@ -21,6 +21,11 @@ const user=()=>{if(!auth.currentUser)throw Error('Faça login.');return auth.cur
 export const watchAuth=callback=>onAuthStateChanged(auth,callback);
 export const login=()=>{const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});return signInWithPopup(auth,provider)};
 export const logout=()=>signOut(auth);
+export function resolvedMemberName(rosterName,googleName){
+ if(typeof rosterName==='string'&&rosterName.length)return rosterName;
+ if(typeof googleName==='string'&&googleName.length>0&&googleName.length<=120)return googleName;
+ return 'Estudante';
+}
 export async function context(){
  const u=user(), token=await u.getIdTokenResult(true), email=normalizeEmail(token.claims.email);
  if(!email||u.emailVerified!==true||token.claims.email_verified!==true||token.signInProvider!=='google.com')throw Error('Use uma conta Google verificada.');
@@ -63,8 +68,8 @@ export async function context(){
     if(me.exists()&&(me.data().email!==email||en.data().uid!==u.uid))throw noAccess();
     if(!me.exists()){
      tx.update(er,{uid:u.uid,boundAt:serverTimestamp()});
-     tx.set(mr,{name:en.data().name??'',email,boundAt:serverTimestamp()});
-    }
+     tx.set(mr,{name:resolvedMemberName(en.data().name,token.claims.name),email,boundAt:serverTimestamp()});
+    }else if(!me.data().name){tx.update(mr,{name:resolvedMemberName(en.data().name,token.claims.name)});}
    });
    const [confirmed,c,en]=await Promise.all([getDocFromServer(mr),getDocFromServer(cls(id)),getDocFromServer(er)]);
    if(!c.exists()||c.data().term!==term||!activeClass(c.data())||confirmed.data()?.email!==email||en.data()?.uid!==u.uid)throw noAccess();
@@ -252,6 +257,7 @@ export async function addRoster(classId,raw,onProgress){
    tx.set(rosterIndex(term,row.email),{classId,active:true,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
    audit(tx,term,ctx.uid,row.email,state==='index'?'index':'add',null,classId);
   }
+  if(results.some(r=>r.state!=='same'))tx.update(cls(classId),{rosterRevision:(actual.data().rosterRevision??0)+1});
   return {added:results.filter(r=>r.state==='add').length,indexed:results.filter(r=>r.state==='index').length,unchanged:results.filter(r=>r.state==='same').length};
  }),onProgress);
 }
@@ -297,14 +303,14 @@ export async function manageRoster(classId,email,change){
    if(source.active!==true)return;
    tx.update(refs.source,{active:false,revokedAt:serverTimestamp(),revokedBy:ctx.uid});
    if(!index||index.classId===classId)tx.set(refs.index,{classId,active:false,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
-   audit(tx,term,ctx.uid,exact,'revoke',classId,null);return;
+   audit(tx,term,ctx.uid,exact,'revoke',classId,null);tx.update(cls(classId),{rosterRevision:(sourceClass.data().rosterRevision??0)+1});return;
   }
   if(other.length||(index?.active===true&&index.classId!==classId))throw Error('Endereço vinculado a outra turma. Revise o conflito antes de prosseguir.');
   if(action==='reactivate'){
    if(source.active===true&&index?.active===true)return;
    tx.update(refs.source,{active:true,reinstatedAt:serverTimestamp(),reinstatedBy:ctx.uid});
    tx.set(refs.index,{classId,active:true,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
-   audit(tx,term,ctx.uid,exact,'reactivate',null,classId);return;
+   audit(tx,term,ctx.uid,exact,'reactivate',null,classId);tx.update(cls(classId),{rosterRevision:(sourceClass.data().rosterRevision??0)+1});return;
   }
   if(source.active!==true||target?.active===true)throw Error('Não há uma origem ativa inequívoca.');
   const uid=source.uid??'';
@@ -320,6 +326,7 @@ export async function manageRoster(classId,email,change){
   tx.set(refs.target,{name:source.name||target?.name||'',registration:source.registration||target?.registration||'',active:true,uid,transferredFrom:classId,transferredAt:serverTimestamp(),transferredBy:ctx.uid},{merge:true});
   tx.set(refs.index,{classId:to,active:true,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
   audit(tx,term,ctx.uid,exact,'transfer',classId,to);
+  tx.update(cls(classId),{rosterRevision:(sourceClass.data().rosterRevision??0)+1});tx.update(cls(to),{rosterRevision:(targetClass.data().rosterRevision??0)+1});
  });
  return true;
 }

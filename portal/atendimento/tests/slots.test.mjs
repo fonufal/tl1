@@ -51,3 +51,41 @@ test('provisionamento da agenda exige piloto fechado e evita criação repetida'
  assert.equal(map.get('TL1_BOOKING_APP_CALENDAR_ID'),dedicated);
  map.set('TL1_BOOKING_CONFIG',JSON.stringify({enabled:true,pilot:true,primaryCalendarId:'primary@example.test'}));assert.throws(f);
 });
+
+
+function bookingFixture(){
+ const start='2027-03-01T20:00:00.000Z',end='2027-03-01T20:15:00.000Z',term='piloto-20261215';
+ const rows=new Map(),cfg={calendarAccess:'app-created',calendarId:dedicated,primaryCalendarId:'primary@example.test',conflictCalendarIds:[dedicated],pilot:true,term,room:'Sala fictícia',meetUrl:'https://meet.google.com/abc-defg-hij',ownerEmail:'teacher@example.test',startDate:'2027-03-01',endDate:'2027-03-31',horizonDays:28,blockedDates:[]};
+ let inserts=0,removed=0,mails=0,lock=false,corrupt=false;
+ const clone=x=>structuredClone(x),check=id=>assert.equal(id,dedicated);
+ const service={Calendars:{get:id=>{check(id);return {id,timeZone:'America/Maceio'}}},Events:{
+  list:(id,opt)=>{check(id);let items=[...rows.values()];if(opt.privateExtendedProperty)items=items.filter(e=>opt.privateExtendedProperty.every(f=>{const [k,v]=f.split('=');return e.extendedProperties.private[k]===v}));return {items:clone(items)}},
+  insert:(event,id,opt)=>{check(id);assert.equal(opt.sendUpdates,'all');assert.equal(lock,true);assert.equal(rows.has(event.id),false);inserts++;rows.set(event.id,clone(event));return clone(event)},
+  get:(id,key)=>{check(id);const e=clone(rows.get(key));if(corrupt&&e)e.visibility='public';return e},
+  remove:(id,key,opt)=>{check(id);assert.equal(opt.sendUpdates,'all');assert.equal(lock,true);removed++;rows.delete(key)},
+  patch:(p,id,key)=>{check(id);const e={...rows.get(key),...p};rows.set(key,clone(e));return clone(e)}
+ }};
+ const who=token=>{if(!['a','b'].includes(token))throw Error('denied');return {uid:token,email:token+'@example.test',owner:'owner-'+token}};
+ class Clock extends Date{static now(){return Date.parse('2027-02-28T12:00:00Z')}constructor(...args){super(...(args.length?args:[Clock.now()]))}}
+ const src=fs.readFileSync(new URL('../Slots.gs',import.meta.url),'utf8')+'\n'+code;
+ const m=new Function('Date','Calendar','LockService','MailApp','Utilities','adapter',src+'\ncfg_=()=>adapter.cfg;identify_=(c,t)=>adapter.who(t);hash_=s=>adapter.hash(s);return {availability,reserve,cancelBooking};')(Clock,service,{getScriptLock:()=>({tryLock:()=>{if(lock)return false;lock=true;return true},releaseLock:()=>{lock=false}})},{getRemainingDailyQuota:()=>100,sendEmail:()=>{mails++}},{formatDate:()=> 'fixture'},{cfg,who,hash:s=>Array.from(s,x=>x.charCodeAt(0).toString(16)).join('')});
+ return {m,rows,start,end,cfg,counts:()=>({inserts,removed,mails}),corrupt:()=>corrupt=true};
+}
+test('Atendimento Apps Script: reserva confirmada, conflito entre contas, retry, cancelamento e nova reserva',()=>{
+ const f=bookingFixture(),id='a'.repeat(32);
+ assert.ok(f.m.availability('a').slots.some(s=>s.start===f.start));
+ const r=f.m.reserve('a',f.start,'virtual',id);assert.equal(r.location,f.cfg.meetUrl);assert.equal(r.start,f.start);
+ assert.deepEqual(f.m.reserve('a',f.start,'virtual',id),r);assert.deepEqual(f.counts(),{inserts:1,removed:0,mails:1});
+ assert.throws(()=>f.m.reserve('a',f.start,'presencial',id));
+ assert.equal(f.m.availability('b').bookings.length,0);assert.ok(!f.m.availability('b').slots.some(s=>s.start===f.start));
+ assert.throws(()=>f.m.reserve('b',f.start,'presencial','b'.repeat(32)));
+ assert.throws(()=>f.m.cancelBooking('b',r.id));assert.deepEqual(f.m.cancelBooking('a',r.id),{cancelled:true});
+ assert.equal(f.m.availability('a').bookings.length,0);
+ assert.equal(f.m.reserve('b',f.start,'presencial','b'.repeat(32)).location,f.cfg.room);
+ assert.deepEqual(f.counts(),{inserts:2,removed:1,mails:2});
+});
+test('Atendimento: releitura inconsistente não produz recibo confirmado nem notificação',()=>{
+ const f=bookingFixture();f.corrupt();
+ assert.throws(()=>f.m.reserve('a',f.start,'virtual','a'.repeat(32)),/Reserva não confirmada/);
+ assert.deepEqual(f.counts(),{inserts:1,removed:0,mails:0});
+});

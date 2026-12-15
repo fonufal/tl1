@@ -32,6 +32,15 @@ export async function listCourseDrafts(profile,term){
  if(snap.size>450)throw Error('Há mais rascunhos do que esta vista pode carregar.');
  return chronologically(snap.docs.map(d=>d.data()));
 }
+export async function findCourseDraftForImport(profile,input){
+ const d=normalizeDraft(input),fresh=await freshAdmin(profile);
+ if(!courseTermAllowed(fresh.config,d.term)||!fresh.classes.some(x=>x.term===d.term&&courseClassAllowed(fresh.config,x)&&(x.status??'active')==='active'))
+  throw Error('Oferta sem turma ativa.');
+ if(d.scope!=='TODAS')selectTargets(fresh,d,[d.scope]);
+ const snap=await getDocFromServer(draftRef(d.term,d.scope,d.lessonId));
+ assertSession(profile);
+ return snap.exists()?snap.data():null;
+}
 export async function saveCourseDraft(profile,input,expected=0){
  const d=normalizeDraft(input),fresh=await freshAdmin(profile);
  if(!courseTermAllowed(fresh.config,d.term)||!fresh.classes.some(x=>x.term===d.term&&courseClassAllowed(fresh.config,x)&&(x.status??'active')==='active'))throw Error('Oferta sem turma ativa.');
@@ -51,9 +60,11 @@ export async function saveCourseDraft(profile,input,expected=0){
  if(saved.data()?.revision!==revision)throw Error('A cópia atual foi alterada depois da gravação. Reabra o registro.');
  return saved.data();
 }
-export async function publishCourseDraft(profile,{draft,targetIds,aclConfirmed}){
+export async function publishCourseDraft(profile,{draft,targetIds,aclConfirmed,verified=false}){
  const fresh=await freshAdmin(profile),ids=selectTargets(fresh,draft,targetIds);
- const allowed=publicLesson(draft,aclConfirmed);
+ const automatic=!!draft.pdfId&&fresh.config.courseVerifyEnabled===true;
+ if(draft.pdfId&&(automatic?verified!==true:fresh.config.courseManualAclAllowed!==true||verified===true))throw Error('A publicação de PDF exige verificação do serviço ou autorização explícita para conferência manual.');
+ const allowed=publicLesson(draft,automatic||aclConfirmed);
  const proposed={...allowed,availableAt:Timestamp.fromMillis(allowed.availableAt)};
  const ref=draftRef(draft.term,draft.scope,draft.lessonId);
  const destinations=ids.map(id=>c(id,'courseLessons',draft.lessonId));
@@ -63,6 +74,16 @@ export async function publishCourseDraft(profile,{draft,targetIds,aclConfirmed})
   if(!stored.exists()||stored.data().revision!==draft.revision||
    JSON.stringify(normalizeDraft(stored.data()))!==JSON.stringify(normalizeDraft(draft)))
     throw Error('Salve e reabra o rascunho antes de publicar.');
+  if(automatic){
+   const pending=ids.filter((id,i)=>!(draft.scope==='TODAS'&&current[i].data()?.sourceScope===id)&&!(current[i].data()?.sourceScope===draft.scope&&current[i].data()?.draftRevision===draft.revision));
+   if(pending.length){
+    const [journal,...classDocs]=await Promise.all([tx.get(doc(db,'portalV2Offers',draft.term,'fileAcl',draft.pdfId)),...pending.map(id=>tx.get(c(id)))]);
+    assertSession(profile);const receipt=journal.data(),stamp=receipt?.publicationVerifiedAt?.toMillis?.();
+    if(receipt?.fileId!==draft.pdfId||receipt.term!==draft.term||receipt.binding?.kind!=='slides'||receipt.publication?.lessonId!==draft.lessonId||receipt.publication?.scope!==draft.scope||receipt.publication?.draftRevision!==draft.revision||!Number.isFinite(stamp)||Date.now()>=stamp+600000||
+      pending.some((id,i)=>!receipt.binding.classes?.includes(id)||classDocs[i].data()?.term!==draft.term||(classDocs[i].data()?.status??'active')!=='active'||receipt.publication.rosterRevisions?.[id] !== (classDocs[i].data()?.rosterRevision??0)))throw Error('Recibo de verificação ausente, vencido ou desatualizado. Confira as permissões novamente.');
+   }
+  }
+  assertSession(profile);
   const written=[];
   current.forEach((snap,i)=>{
    const prior=snap.data();

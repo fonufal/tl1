@@ -1,7 +1,7 @@
 import {auth,db,context as sharedContext,watchAuth,login,logout} from '../live/firebase.js';
 import {collection,doc,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,Timestamp}
   from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import {schedule,windowId,administrative} from './core.mjs';
+import {schedule,windowId,administrative,attendanceRoster,effectiveHistory} from './core.mjs';
 
 export {watchAuth,login,logout};
 export async function context() {
@@ -22,15 +22,21 @@ async function gate(classId,needsAdmin=false) {
 
 export async function loadOwn(classId) {
   const self=await gate(classId);
-  return list(col(classId,'histories',self.uid,'attendance'));
+  const rows=await list(col(classId,'histories',self.uid,'attendance'));
+  const windows=await Promise.all(rows.map(async r=>{const d=await getDocFromServer(ref(classId,'attendanceSchedule',r.id));return d.exists()?{id:d.id,...d.data()}:null}));
+  if(auth.currentUser?.uid!==self.uid)throw Error('A sessão mudou.');
+  return effectiveHistory(rows,windows);
 }
 
 export async function loadOffice(classId) {
-  await gate(classId,true);
-  const [windows,locations,members]=await Promise.all([
-    list(col(classId,'attendanceSchedule')),list(col(classId,'locations')),list(col(classId,'members'))
+  const self=await gate(classId,true),term=self.classes.find(c=>c.id===classId)?.term;
+  if(!term)throw Error('Oferta indisponível.');
+  const [windows,locations,members,enrollments,assignments]=await Promise.all([
+    list(col(classId,'attendanceSchedule')),list(col(classId,'locations')),list(col(classId,'members')),
+    list(col(classId,'eligibleEmails')),list(collection(db,'portalV2Offers',term,'emailAssignments'))
   ]);
-  return {windows,locations,members};
+  if(auth.currentUser?.uid!==self.uid)throw Error('A sessão mudou.');
+  return {windows,locations,members:attendanceRoster(members,enrollments,assignments,classId)};
 }
 
 export async function storeWindow(classId,input) {

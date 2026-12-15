@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validatePackage,safePublicStep,aggregateSafe,pairedSafe,privateDetail,moveStep,csv} from '../model.mjs';
+import {validatePackage,safePublicStep,aggregateSafe,pairedSafe,privateDetail,moveStep,csv,controllerWork} from '../model.mjs';
 const p={version:1,title:'Atividade de teste',unit:'Unidade',source:'Fonte fictícia',questions:[{id:'q1',topic:'Tópico',prompt:'Enunciado?',options:['A','B','C'],correct:0,explanation:'Explicação privada',source:'Referência'}],steps:[{questionId:'q1',type:'hypothesis',seconds:90,confidence:true},{questionId:'q1',type:'reconsider',confidence:true}]};
 test('Validação de estrutura, controle de confiança, etapas independentes e chave privada',()=>{
  const [a,b]=validatePackage(p);
@@ -24,11 +24,23 @@ test('Agregação não publica UID, desconsidera duplicata e usa denominadores c
 });
 test('Pareamento exige conteúdo idêntico e os mesmos respondentes; não pontua hipótese',()=>{
  const [a,b]=validatePackage(p),before=[{uid:'a',choice:1},{uid:'b',choice:1}],after=[{uid:'a',choice:0},{uid:'c',choice:0}];
- assert.deepEqual(pairedSafe(a,b,before,after),{n:1,changed:1,unchanged:0});
+ assert.deepEqual(pairedSafe(a,b,before,after),{n:1,initial:0,final:1,toward:1,away:0,unchanged:0,other:0,changed:1,hypothesisComparison:true});
  assert.equal(pairedSafe(a,{...b,prompt:'Outro enunciado'},before,after),null);
  assert.equal(aggregateSafe(a,before,['a','b']).aggregate.confidence,null);
 });
 test('Ordem de etapas sem alterar origem e CSV neutraliza fórmulas',()=>{
  const r=[1,2,3];assert.deepEqual(moveStep(r,0,2),[2,3,1]);assert.deepEqual(r,[1,2,3]);
  assert.equal(csv([['Turma','=cmd','a"b']]),'\ufeff"Turma";"\'=cmd";"a""b"');
+});
+
+test('Controle usa horário confirmado, retoma estados persistidos e não reabre resultados',()=>{
+ const v={runId:'r',stepId:'s1',phase:'question',seconds:10,openedAt:{toMillis:()=>100000}};
+ assert.equal(controllerWork(v,true,109999),null);
+ assert.equal(controllerWork(v,true,NaN),null);
+ assert.equal(controllerWork(v,false,110000),null);
+ assert.equal(controllerWork({...v,openedAt:null},true,110000),null);
+ assert.deepEqual(controllerWork(v,true,110000),{key:'r/s1/expiry',action:'expiry'});
+ assert.deepEqual(controllerWork({...v,phase:'closed'},false,NaN),{key:'r/s1/closed',action:'aggregate'});
+ assert.deepEqual(controllerWork({...v,phase:'finalizing'},false,NaN),{key:'r/finalizing',action:'finish'});
+ assert.equal(controllerWork({...v,phase:'result'},true,120000),null);
 });

@@ -1,26 +1,38 @@
 import * as api from '../live/firebase.js';
 import {doc,collection,query,where,getDocFromServer,getDocsFromServer,getCountFromServer,updateDoc,runTransaction,writeBatch,serverTimestamp} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import {validatePackage,safePublicStep,aggregateSafe,pairedSafe,privateDetail,summaryFor} from './model.mjs';
+import {validateBatch,canonicalBatchValue,normalizedActivityTitle,validatePackage,safePublicStep,aggregateSafe,pairedSafe,privateDetail,summaryFor} from './model.mjs';
 export {context,watchAuth,login,logout,watchLive,extend,history} from '../live/firebase.js';
 const {db,auth}=api;
 const cls=(id,...p)=>doc(db,'portalV2Classes',id,...p), coll=(id,...p)=>collection(db,'portalV2Classes',id,...p);
 const live=id=>cls(id,'quizLive','current'), run=(id,r)=>cls(id,'quizRuns',r);
 const bank=collection(db,'portalV2Activities');
+async function sha256(value){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))).map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function titleRef(title){return doc(db,'portalV2ActivityTitles',await sha256(normalizedActivityTitle(title)))}
 const own=()=>{if(!auth.currentUser)throw Error('Faça login.');return auth.currentUser.uid};
 export const listActivities=api.listActivities;
 export const getJoined=async(cid,v)=>(await getDocFromServer(cls(cid,'quizRuns',v.runId,'participants',own()))).exists();
 export const ownAnswer=api.ownAnswer;
-export const acknowledge=async(cid,v)=>{
- try{await api.join(cid,v)}catch(e){if(!await getJoined(cid,v))throw e}
- return getJoined(cid,v);
-};
+const assertActor=id=>{if(auth.currentUser?.uid!==id)throw Error('A conta mudou. Nenhuma operação anterior será exibida.')};
+export async function acknowledge(cid,v){
+ const uid=own(),ref=cls(cid,'quizRuns',v.runId,'participants',uid);
+ const read=async()=>{assertActor(uid);const snap=await getDocFromServer(ref);assertActor(uid);return snap.exists()};
+ try{await runTransaction(db,async tx=>{
+  assertActor(uid);const snap=await tx.get(ref);assertActor(uid);
+  if(!snap.exists())tx.set(ref,{joinedAt:serverTimestamp()});
+ })}catch(err){if(!await read())throw err}
+ return read();
+}
 export async function answer(cid,v,choice,confidence=''){
  if(!Number.isInteger(choice)||choice<0||choice>=v.options?.length)throw Error('Selecione uma alternativa.');
  if(!v.confidenceEnabled)confidence='';
- const confirm=async()=>{const saved=await api.ownAnswer(cid,v);if(!saved)return null;return {saved,same:saved.choice===choice&&saved.confidence===confidence}};
- const ref=cls(cid,'quizRuns',v.runId,'rounds',v.stepId,'answers',own());
+ const uid=own(),ref=cls(cid,'quizRuns',v.runId,'rounds',v.stepId,'answers',uid);
+ const confirm=async()=>{
+  assertActor(uid);const saved=(await getDocFromServer(ref)).data();assertActor(uid);
+  return saved?{saved,same:saved.choice===choice&&saved.confidence===confidence}:null;
+ };
  try{await runTransaction(db,async tx=>{
-  if((await tx.get(ref)).exists())return;
+  assertActor(uid);const snap=await tx.get(ref);assertActor(uid);
+  if(snap.exists())return;
   tx.set(ref,{choice,confidence,submittedAt:serverTimestamp()});
  })}catch(e){const existing=await confirm();if(existing)return existing;throw e}
  const existing=await confirm();if(!existing)throw Error('Não foi possível confirmar a resposta no servidor.');
@@ -30,9 +42,12 @@ export async function saveVersion(pkg,defaultSeconds,scope,previousId=null){
  validatePackage(pkg);
  if(!Number.isInteger(defaultSeconds)||defaultSeconds<10||defaultSeconds>600)throw Error('Tempo padrão deve ficar entre 10 e 600 segundos.');
  if(typeof scope!=='string'||!scope)throw Error('Turma inválida.');
- const ref=doc(bank);
+ const actor=own(),ref=doc(bank),title=await titleRef(pkg.title);
+ const existing=await listActivities();assertActor(actor);
+ const prior=previousId?existing.find(x=>x.id===previousId):null;
+ if(existing.some(x=>normalizedActivityTitle(x.package?.title)===normalizedActivityTitle(pkg.title)&&(!prior||(x.seriesId||x.id)!==(prior.seriesId||prior.id))))throw Error('Já existe outra série com este título. Edite a série existente.');
  await runTransaction(db,async tx=>{
-  let seriesId=ref.id,version=1;
+  assertActor(actor);const titleSnap=await tx.get(title);let seriesId=ref.id,version=1;
   if(previousId){
    const previous=(await tx.get(doc(bank,previousId))).data();if(!previous)throw Error('Versão anterior não encontrada.');
    seriesId=previous.seriesId||previousId;
@@ -40,8 +55,10 @@ export async function saveVersion(pkg,defaultSeconds,scope,previousId=null){
    const series=seriesId===previousId?previous:(await tx.get(seriesRef)).data();
    if(!series)throw Error('Série de versões não encontrada.');
    version=Math.max(series.latestVersion||1,previous.version||1)+1;
+   if(titleSnap.exists()&&titleSnap.data().seriesId!==seriesId)throw Error('Título já utilizado em outra série.');
    tx.update(seriesRef,{latestVersion:version});
-  }
+  }else if(titleSnap.exists())throw Error('Título já utilizado.');
+  if(!titleSnap.exists())tx.set(title,{seriesId,createdAt:serverTimestamp()});
   tx.set(ref,{package:pkg,defaultSeconds,scope,status:'draft',seriesId,version,previousVersionId:previousId,createdAt:serverTimestamp(),createdBy:own(),...(!previousId?{latestVersion:1}:{})});
  });
  return ref.id;
@@ -84,6 +101,14 @@ async function getPeople(cid,r){return (await getDocsFromServer(coll(cid,'quizRu
 export async function counts(cid,v){
  const [p,a]=await Promise.all([getCountFromServer(coll(cid,'quizRuns',v.runId,'participants')),v.stepId?getCountFromServer(coll(cid,'quizRuns',v.runId,'rounds',v.stepId,'answers')):null]);
  return {participants:p.data().count,answered:a?.data().count||0};
+}
+// Only a docente can write/read this private run document; do not use the machine wall clock.
+export async function sampleControllerClock(cid,v){
+ const ref=run(cid,v.runId);
+ await updateDoc(ref,{controllerClockAt:serverTimestamp()});
+ const sample=(await getDocFromServer(ref)).data()?.controllerClockAt?.toMillis?.();
+ if(!Number.isFinite(sample))throw Error('Não foi possível confirmar o relógio do servidor.');
+ return sample;
 }
 export async function close(cid,old,{deadlineOnly=false}={}){
  await runTransaction(db,async tx=>{
@@ -156,10 +181,11 @@ export async function report(cid,r){
  return {run:snap.data(),rows:snap.data().items.filter(item=>by.has(item.id)).map(item=>({item,aggregate:by.get(item.id)}))};
 }
 export async function ownDetails(cid,r){
- const base=(await getDocFromServer(cls(cid,'histories',own(),'quiz',r))).data();
+ const uid=own();
+ const base=(await getDocFromServer(cls(cid,'histories',uid,'quiz',r))).data();assertActor(uid);
  if(!base?.detailsReleased||!Array.isArray(base.releasedStepIds))return [];
- const rows=await Promise.all(base.releasedStepIds.map(id=>getDocFromServer(cls(cid,'histories',own(),'quiz',r,'released',id))));
- return rows.filter(s=>s.exists()).map(s=>s.data());
+ const rows=await Promise.all(base.releasedStepIds.map(id=>getDocFromServer(cls(cid,'histories',uid,'quiz',r,'released',id))));
+ assertActor(uid);return rows.filter(s=>s.exists()).map(s=>s.data());
 }
 export async function release(cid,id,classes,explicit=false){
  const {run:r,rows}=await report(cid,id);
@@ -180,4 +206,50 @@ export async function release(cid,id,classes,explicit=false){
   }
   await updateDoc(base,{detailsReleased:true,releasedAt:serverTimestamp(),releasedBy:own(),releaseMode:explicit?'explicit':'all-classes',version:r.version||1,releasedStepIds:rows.map(x=>x.item.id)});
  }
+}
+
+export async function saveBatchDrafts(raw,onProgress=()=>{}){
+ const batch=validateBatch(raw),actor=own(),profile=await api.context();
+ if(!profile.admin)throw Error('Importação restrita ao docente.');
+ const key=p=>canonicalBatchValue({package:p,scope:batch.scope,defaultSeconds:batch.defaultSeconds});
+ const existing=await listActivities();assertActor(actor);
+ const norm=normalizedActivityTitle;
+ const match=(row,p)=>row.scope===batch.scope&&row.defaultSeconds===batch.defaultSeconds&&key(row.package)===key(p);
+ for(const p of batch.activities){const rows=existing.filter(x=>norm(x.package?.title)===norm(p.title));if(rows.length&&!rows.some(x=>match(x,p)))throw Error('Já há outra versão com o título '+p.title+'. Revise no banco antes de importar.');}
+ let added=0,unchanged=0;
+ for(const p of batch.activities){
+  assertActor(actor);
+  if(existing.some(x=>match(x,p))){unchanged++;onProgress({added,unchanged,total:batch.activities.length});continue}
+  const hash=await sha256(key(p));
+  const ref=doc(bank,'eqbatch-'+hash),title=await titleRef(p.title);
+  const result=await runTransaction(db,async tx=>{
+   assertActor(actor);const [x,t]=await Promise.all([tx.get(ref),tx.get(title)]);assertActor(actor);
+   if(t.exists()&&t.data().seriesId!==ref.id)throw Error('Título já associado a outra série.');
+   if(x.exists()){if(!match(x.data(),p))throw Error('Conflito de versão.');if(!t.exists())tx.set(title,{seriesId:ref.id,createdAt:serverTimestamp()});return false}
+   if(!t.exists())tx.set(title,{seriesId:ref.id,createdAt:serverTimestamp()});
+   tx.set(ref,{package:p,defaultSeconds:batch.defaultSeconds,scope:batch.scope,status:'draft',seriesId:ref.id,version:1,previousVersionId:null,createdAt:serverTimestamp(),createdBy:actor,latestVersion:1});return true;
+  });
+  assertActor(actor);const confirmed=(await getDocFromServer(ref)).data();assertActor(actor);
+  if(!confirmed||!match(confirmed,p))throw Error('Gravação não confirmada. Reimporte o lote para retomar.');
+  if(result)added++;else unchanged++;onProgress({added,unchanged,total:batch.activities.length});
+ }
+ return {added,unchanged,total:batch.activities.length};
+}
+
+/* Narrow monitor action: no access to the private run or individual answers.
+   The connected teacher controller calculates the aggregate after closure. */
+export async function monitorAction(cid,old,action){
+ if(!['extend','close'].includes(action))throw Error('Operação inválida.');
+ const uid=own(),profile=await api.context();
+ if(profile.admin||profile.config?.quizMonitorEnabled!==true||profile.config?.quizEnabled!==true||!profile.classes.some(c=>c.id===cid&&c.role==='monitor'&&c.scopes?.includes('quiz')))throw Error('Monitoria não autorizada.');
+ await runTransaction(db,async tx=>{
+  assertActor(uid);const snap=await tx.get(live(cid)),v=snap.data();assertActor(uid);
+  if(v?.phase!=='question'||v.runId!==old.runId||v.stepId!==old.stepId||v.seconds!==old.seconds)throw Error('A etapa mudou. Atualize.');
+  if(action==='extend'){if(v.seconds+30>600)throw Error('Limite de dez minutos atingido.');tx.update(live(cid),{seconds:v.seconds+30,updatedAt:serverTimestamp()});}
+  else tx.update(live(cid),{phase:'closed',closeMode:'monitor',updatedAt:serverTimestamp()});
+ });
+ // The committed transaction is authoritative. The teacher may already have advanced
+ // the live document; the listener renders its latest state independently.
+ assertActor(uid);
+ return true;
 }

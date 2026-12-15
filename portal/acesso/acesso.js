@@ -1,6 +1,6 @@
-import {context,login,logout,inspectRoster,addRoster,listRoster,manageRoster,publishedNotices,publishNotice,watchAuth} from '../live/firebase.js';
+import {auth,context,login,logout,inspectRoster,addRoster,listRoster,manageRoster,publishedNotices,publishNotice,watchAuth} from '../live/firebase.js';
 const $=id=>document.getElementById(id);
-const pages=['home','curso','apresentacoes','frequencia','questao','voz','apoio','avisos','admin'];
+const pages=['home','curso','apresentacoes','frequencia','questao','voz','apoio','atendimento','avisos','admin'];
 const modules={
  apresentacoes:{flag:'presentationsEnabled',scope:'presentations',route:'../apresentacoes/live.html',label:'Apresentações'},
  frequencia:{flag:'attendanceCandidate',scope:'attendance',route:'../frequencia/candidata.html',label:'Frequência'},
@@ -35,7 +35,7 @@ async function renderCourseRoute(page){
   if(op===courseRouteEpoch&&current===profile)(page==='curso'?lessons:panel).append(create('p','Não foi possível abrir o registro das aulas.'));
  }
 }
-function renderRoute(focus=false){
+function renderRoute(focus=false){refreshBooking();
  if(!current)return;
  const requested=location.hash.slice(1);
  const page=pages.includes(requested)&&(requested!=='admin'||current.admin)?requested:'home';
@@ -61,7 +61,8 @@ function visibleModule(key,m,cls,teacher=false){
   else if(cls.role==='historical')route+='#mine';
  }else if(key==='questao'){
   route+='?turma='+encodeURIComponent(cls.id);
-  if(teacher||cls.role==='projector')route+=cls.role==='projector'?'#project':'#admin';
+  if(cls.role==='monitor'){if(current.config.quizMonitorEnabled!==true||!cls.scopes.includes('quiz'))return null;route+='#monitor';}
+  else if(teacher||cls.role==='projector')route+=cls.role==='projector'?'#project':'#admin';
   else if(cls.role==='historical')route+='#mine';
  }
  return link(m.label,route);
@@ -79,7 +80,7 @@ async function renderClass(){
  const cls=selected(),req=++epoch;if(!cls)return;
  $('portal-status').textContent='';
  $('home').querySelector('.student-context').textContent=['TEORIA LINGUÍSTICA 1',cls.term,cls.label].filter(Boolean).join(' / ');
- $('student-greeting').textContent=cls.name?'Olá, '+cls.name+'!':current.admin?'Olá, professor!':'Olá!';
+ $('student-greeting').textContent=cls.name?'Olá, '+cls.name.trim().split(/\s+/)[0]+'!':current.admin?'Olá, professor!':'Olá!';
  $('latest-notice').replaceChildren();$('notices').replaceChildren();
  const list=$('course-items');list.replaceChildren();
  for(const item of Array.isArray(cls.courseLinks)?cls.courseLinks.slice(0,40):[]){
@@ -115,15 +116,22 @@ function clearPrivate(){
  ++epoch;current=null;$('private').hidden=true;$('landing').hidden=false;
  for(const id of ['latest-notice','notices','course-items','student-greeting','class-choice','notice-scope','teacher-modules','roster-class','course-lessons','course-admin'])$(id).replaceChildren();
  $('home').querySelector('.student-context').textContent='';
- $('course-support').textContent='';$('notice-form').reset();$('roster-form').reset();$('roster-status').textContent='';$('write-roster').disabled=true;
+ $('course-support').textContent='';refreshBooking();$('notice-form').reset();$('roster-form').reset();$('roster-status').textContent='';$('write-roster').disabled=true;
 }
 watchAuth(async u=>{
  const op=++authEpoch;clearPrivate();
  $('login').disabled=Boolean(u);$('login').firstChild.textContent='ENTRAR COM GOOGLE ';
  if(!u){$('login-note').textContent='Entre com a conta Google autorizada pela disciplina.';return}
- $('login-note').textContent='Verificando o vínculo no servidor.';
+ const stages={token:'Validando sessão Google',config:'Consultando configuração do portal',assignment:'Consultando a turma autorizada',roles:'Verificando papéis e vínculos',classes:'Consultando turmas',binding:'Confirmando vínculo discente',confirmation:'Relendo confirmação do servidor',ready:'Autorização confirmada'};
+ let timer;const progress=key=>{
+  if(op!==authEpoch)return;
+  clearTimeout(timer);const label=stages[key]||'Verificando o vínculo no servidor';
+  $('login-note').textContent=label+'.';
+  if(key!=='ready')timer=setTimeout(()=>{if(op===authEpoch)$('login-note').textContent=label+'. A resposta está demorando; o acesso ainda não foi confirmado.'},10000);
+ };
+ progress('token');
  try{
-  const ctx=await context();if(op!==authEpoch)return;
+  const ctx=await context({onStage:progress});if(op!==authEpoch)return;
   current=ctx;
   if(!ctx.classes.length)throw Error('Não há turma configurada para este perfil.');
   for(const cls of ctx.classes){const o=create('option',[cls.term,cls.label].filter(Boolean).join(' / '));o.value=cls.id;$('class-choice').append(o)}
@@ -140,7 +148,7 @@ watchAuth(async u=>{
   clearPrivate();$('login-note').textContent=['permission-denied','portal/not-allowed'].includes(e?.code)?'Esta conta não tem acesso ao portal. Troque de conta ou consulte o professor.':e?.code==='unavailable'?'Sem conexão com o servidor. Tente novamente.':e?.code?'Não foi possível confirmar o vínculo. Tente novamente.':String(e.message||'Falha ao confirmar o vínculo.');
   $('login').firstChild.textContent='TROCAR CONTA ';
   $('login').disabled=false;
- }
+ }finally{clearTimeout(timer)}
 });
 $('login').addEventListener('click',async()=>{
  $('login').disabled=true;
@@ -169,7 +177,7 @@ function rosterPanel(){
  const old=form.querySelector('label[for="roster-file"]');
  old.textContent='Carregar lista (CSV, TSV, TXT ou JSON)';
  const file=$('roster-file');file.required=false;file.accept='.csv,.tsv,.txt,.json,text/plain,text/csv,text/tab-separated-values,application/json';
- let p=form.querySelector('p');p.textContent='Informe apenas e-mails se for o que você tem. Nome e matrícula são opcionais. Ausências no lote não revogam acesso.';
+ let p=form.querySelector('p');p.textContent='Informe apenas e-mails se for o que você tem. Nome e matrícula são opcionais. A lista é processada em lotes internos; ausências na lista não revogam acesso.';
  const group=create('fieldset'),legend=create('legend','Inclusão individual');group.append(legend);
  const field=(tag,id,label,type)=>{
   const l=create('label',label),x=create(tag);l.htmlFor=id;x.id=id;if(type)x.type=type;
@@ -208,7 +216,7 @@ function rosterPanel(){
   return {...snap,raw};
  };
  $('inspect-roster').addEventListener('click',async()=>{
-  reset();if(!current?.admin||busy)return;if(!writableClass()){output.textContent='Selecione uma turma ativa da oferta vigente para alterar o cadastro.';return}
+  if(!current?.admin||busy)return;reset();if(!writableClass()){output.textContent='Selecione uma turma ativa da oferta vigente para alterar o cadastro.';return}
   const req=request;
   try{
    const inp=await getInput(), result=await inspectRoster(inp.cid,inp.raw);
@@ -220,14 +228,17 @@ function rosterPanel(){
     const labels=(x.classIds||[]).map(id=>current.classes.find(c=>c.id===id)?.label||'outra turma autorizada');
     diagnostics.append(create('li','Linha '+x.line+': '+(x.reason||'Metadados diferentes da linha '+x.withLine+'.')+(labels.length?' ('+labels.join(', ')+')':'')));
    }
-   $('write-roster').disabled=result.tooLarge||result.invalid.length>0||result.conflicts.length>0||result.newCount+result.indexCount===0;
-   output.textContent=result.tooLarge?'Divida em lotes de até 25 endereços únicos.':result.newCount+' novos; '+result.indexCount+' vínculos anteriores a indexar; '+result.unchanged+' já registrados; '+result.duplicates.length+' duplicatas; '+result.invalid.length+' inválidos; '+result.conflicts.length+' conflitos.';
+   $('write-roster').disabled=result.invalid.length>0||result.conflicts.length>0||result.newCount+result.indexCount===0;
+   output.textContent=result.newCount+' novos; '+result.indexCount+' vínculos anteriores a indexar; '+result.unchanged+' já registrados; '+result.duplicates.length+' duplicatas; '+result.invalid.length+' inválidos; '+result.conflicts.length+' conflitos.';
   }catch(e){if(req===request&&current?.admin)output.textContent=e?.code?'Não foi possível conferir a lista com o servidor.':(e.message||'Não foi possível conferir a lista.')}
  });
  form.addEventListener('submit',async event=>{
   event.preventDefault();const inp=pending;if(!inp||!current?.admin||!same(inp)||!$('roster-confirm').checked||busy||$('write-roster').disabled)return;
   busy=true;reset();try{
-   const result=await addRoster(inp.cid,inp.raw);
+   if(same(inp))output.textContent='Conferindo a lista no servidor antes de gravar…';
+   const result=await addRoster(inp.cid,inp.raw,({confirmed,total})=>{
+    if(same(inp)&&confirmed<total)output.textContent=confirmed+' de '+total+' endereços conferidos em lotes confirmados…';
+   });
    if(same(inp)){form.reset();clazz.value=inp.cid;clearRows();output.textContent=result.added+' novos; '+result.indexed+' vínculos anteriores regularizados; '+result.unchanged+' já registrados. Confirmação do servidor recebida.'}
   }catch(e){if(same(inp))output.textContent=e?.code?'O servidor não confirmou. Confira a lista novamente.':(e.message||'O servidor não confirmou.')}
   finally{busy=false}
@@ -281,3 +292,7 @@ function rosterPanel(){
  show.addEventListener('click',refresh);
 }
 rosterPanel();
+
+function refreshBooking(){const b=$('booking-open'),s=$('booking-status');if(!b||!s)return;const cfg=current?.config,url=cfg?.bookingUrl;const ok=current?.isStudent===true&&cfg?.bookingEnabled===true&&typeof url==='string'&&/^https:\/\/script\.google\.com\/(?:a\/macros\/fale\.ufal\.br\/s\/|macros\/s\/)[A-Za-z0-9_-]+\/exec$/.test(url);b.disabled=!ok;s.textContent=ok?'Selecione o formato e um horário livre. O acesso usa sua sessão atual.':'Agendamento ainda não disponível para esta conta ou oferta.'}
+$('booking-open')?.addEventListener('click',async()=>{const b=$('booking-open');b.disabled=true;try{const fresh=await context();const url=fresh.config?.bookingUrl;if(!fresh.isStudent||fresh.config.bookingEnabled!==true||typeof url!=='string'||!/^https:\/\/script\.google\.com\/(?:a\/macros\/fale\.ufal\.br\/s\/|macros\/s\/)[A-Za-z0-9_-]+\/exec$/.test(url)||!auth.currentUser)throw Error('Agendamento não autorizado.');const actor=auth.currentUser.uid;const token=await auth.currentUser.getIdToken(true);if(auth.currentUser?.uid!==actor||fresh.uid!==actor)throw Error('A sessão mudou.');const form=document.createElement('form');form.method='POST';form.action=url;const x=document.createElement('input');x.type='hidden';x.name='token';x.value=token;form.append(x);document.body.append(form);form.submit();form.remove();}catch(_){refreshBooking();$('booking-status').textContent='Não foi possível confirmar a sessão. Volte ao início e tente novamente.'}});
+window.addEventListener('hashchange',refreshBooking);watchAuth(()=>setTimeout(refreshBooking,1000));

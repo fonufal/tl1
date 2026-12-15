@@ -37,14 +37,36 @@ test('metadados divergentes não alteram o cadastro em lote e omissão não os a
  assert.equal(classifyRosterRow({name:'Outro',registration:'001'},'a',{classId:'a',active:true},existing).state,'conflict');
 });
 
-test('lista de 25 e-mails é dividida para não exceder avaliação das regras',async()=>{
- const rows=parseRoster(Array.from({length:ROSTER_INPUT_LIMIT},(_,i)=>'teste'+i+'@example.test').join('\n'));
- const received=[];
- const out=await commitRosterChunks(rows,async chunk=>{assert.ok(chunk.length<=ROSTER_TRANSACTION_ROWS);received.push(...chunk);return {added:chunk.length,indexed:0,unchanged:0}});
- assert.deepEqual(received,rows);assert.deepEqual(out,{added:25,indexed:0,unchanged:0});
+const address=i=>'teste'+i+'@example.test';
+const addresses=n=>Array.from({length:n},(_,i)=>address(i)).join('\n');
+test('uma única lista no limite existente é dividida só em transações internas',async()=>{
+ const raw=addresses(ROSTER_INPUT_LIMIT), rows=parseRoster(raw);
+ assert.equal(rows.length,250);
+ assert.throws(()=>parseRoster(addresses(ROSTER_INPUT_LIMIT+1)),/250 linhas/);
+ const received=[],progress=[];
+ const out=await commitRosterChunks(rows,async chunk=>{assert.ok(chunk.length<=ROSTER_TRANSACTION_ROWS);received.push(...chunk);return {added:chunk.length,indexed:0,unchanged:0}},snap=>progress.push(snap));
+ assert.deepEqual(received,rows);assert.deepEqual(out,{added:250,indexed:0,unchanged:0});
+ assert.equal(progress.length,125);assert.deepEqual(progress.at(-1),{...out,confirmed:250,total:250});
+ assert.equal(progress[0].confirmed,2);
 });
-test('interrupção após lote confirmado informa progresso e não tenta outros lotes',async()=>{
- const rows=[1,2,3,4,5].map(i=>({email:'teste'+i+'@example.test'}));let calls=0;
- await assert.rejects(commitRosterChunks(rows,async chunk=>{calls++;if(calls>1)throw Error('A lista mudou');return {added:1,indexed:0,unchanged:1}}),e=>e.progress?.added===1&&e.progress?.unchanged===1&&/Confira a mesma lista/.test(e.message));
- assert.equal(calls,2);
+test('interrupção e confirmação perdida permitem repetir a mesma lista sem duplicar',async()=>{
+ const rows=parseRoster(addresses(53)),stored=new Set(),audits=[];
+ let calls=0;
+ const write=async(chunk)=>{
+  const added=chunk.filter(row=>!stored.has(row.email));
+  for(const row of added){stored.add(row.email);audits.push(row.email)}
+  return {added:added.length,indexed:0,unchanged:chunk.length-added.length};
+ };
+ await assert.rejects(commitRosterChunks(rows,async chunk=>{
+  const out=await write(chunk);
+  if(++calls===13)throw Error('Conexão interrompida após gravação');
+  return out;
+ }),e=>e.progress?.added===24&&e.progress?.confirmed===24&&e.progress?.total===53&&/Confira a mesma lista na mesma turma/.test(e.message));
+ assert.equal(calls,13);assert.equal(stored.size,26);
+ assert.deepEqual(await commitRosterChunks(rows,write),{added:27,indexed:0,unchanged:26});
+ assert.equal(stored.size,53);assert.equal(audits.length,53);
+});
+test('falha no primeiro lote não afirma que o servidor não gravou',async()=>{
+ const rows=parseRoster(addresses(4));
+ await assert.rejects(commitRosterChunks(rows,async()=>{throw Error('sem resposta')}),e=>e.progress?.confirmed===0&&/pode ter sido gravado/.test(e.message));
 });

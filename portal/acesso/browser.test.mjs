@@ -29,14 +29,15 @@ const server=createServer(async(req,res)=>{
    }
    export const publishedNotices=()=>[{title:'Aviso sintético',body:'Fixture'}];
    export const publishNotice=()=>Promise.resolve();
-   export const inspectRoster=(cid,raw)=>{const emails=emailLines(raw);return Promise.resolve({total:emails.length,newCount:raw.includes('bloqueado')?0:emails.length,indexCount:0,unchanged:0,invalid:[],duplicates:[],conflicts:raw.includes('bloqueado')?[{line:1,reason:'Vínculo ativo em outra turma.'}]:[],tooLarge:false})};
-   export const addRoster=(cid,raw)=>{const emails=emailLines(raw);roster.set(cid,emails.map(email=>({email,name:'',registration:'',active:true,uid:''})));return Promise.resolve({added:emails.length,indexed:0,unchanged:0})};
+   let interrupt=true;
+   export const inspectRoster=(cid,raw)=>{const emails=emailLines(raw),known=new Set((roster.get(cid)??[]).map(x=>x.email));return Promise.resolve({total:emails.length,newCount:raw.includes('bloqueado')?0:emails.filter(e=>!known.has(e)).length,indexCount:0,unchanged:emails.filter(e=>known.has(e)).length,invalid:[],duplicates:[],conflicts:raw.includes('bloqueado')?[{line:1,reason:'Vínculo ativo em outra turma.'}]:[]})};
+   export const addRoster=async(cid,raw,onProgress)=>{const emails=emailLines(raw),old=roster.get(cid)??[],known=new Set(old.map(x=>x.email)),newEmails=emails.filter(e=>!known.has(e));const append=list=>roster.set(cid,[...old,...list.map(email=>({email,name:'',registration:'',active:true,uid:''}))]);if(interrupt&&emails.length>25){interrupt=false;append(newEmails.slice(0,2));onProgress?.({confirmed:2,total:emails.length});throw Error('Gravação interrompida: 2 de '+emails.length+' endereços em lotes confirmados. Confira a mesma lista na mesma turma.')}append(newEmails);return {added:newEmails.length,indexed:0,unchanged:emails.length-newEmails.length}};
    export const listRoster=(cid)=>Promise.resolve(roster.get(cid)??[]);
    export const manageRoster=()=>Promise.resolve(true);
    `);
   }
   const full=req.url.split('?')[0].endsWith('/')?resolve(p,'index.html'):p;
-  const types={'.html':'text/html','.css':'text/css','.js':'text/javascript'};
+  const types={'.html':'text/html','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript'};
   res.setHeader('content-type',types[extname(full)]||'text/plain');
   res.end(await readFile(full));
  }catch{res.statusCode=404;res.end('Not found')}
@@ -65,14 +66,23 @@ try{
     await p.getByText('Linha 1: Vínculo ativo em outra turma.').waitFor();
     assert.equal(await p.getByRole('button',{name:'Adicionar ou regularizar vínculos'}).isEnabled(),false);
     await setField(p.getByLabel('E-mail Google autorizado'),'');
-    await setField(p.getByLabel('Ou cole uma lista de e-mails, CSV ou JSON'),'um@example.test\ndois@example.test');
+    const list=['um@example.test','dois@example.test',...Array.from({length:59},(_,i)=>'sintetico'+i+'@example.test')].join('\n');
+    const paste=p.getByLabel('Ou cole uma lista de e-mails, CSV ou JSON');
+    await setField(paste,list);
     assert.equal(await p.getByLabel('Nome (opcional)',{exact:true}).inputValue(),'');
     assert.equal(await p.getByLabel('Matrícula (opcional)',{exact:true}).inputValue(),'');
     await p.getByRole('button',{name:'Conferir lista'}).evaluate(button=>button.click());
-    await p.getByText('2 novos;', {exact:false}).waitFor();
+    await p.getByText('61 novos;', {exact:false}).waitFor();
     await p.getByLabel('Confirmo a lista e a turma selecionada.').evaluate(box=>{box.checked=true});
     await p.getByRole('button',{name:'Adicionar ou regularizar vínculos'}).evaluate(button=>button.click());
-    await p.getByText('Confirmação do servidor recebida.',{exact:false}).waitFor();
+    await p.getByText('Gravação interrompida: 2 de 61', {exact:false}).waitFor();
+    assert.equal(await paste.inputValue(),list);
+    assert.equal(await p.getByLabel('Confirmo a lista e a turma selecionada.').isChecked(),false);
+    await p.getByRole('button',{name:'Conferir lista'}).evaluate(button=>button.click());
+    await p.getByText('59 novos;', {exact:false}).waitFor();
+    await p.getByLabel('Confirmo a lista e a turma selecionada.').evaluate(box=>{box.checked=true});
+    await p.getByRole('button',{name:'Adicionar ou regularizar vínculos'}).evaluate(button=>button.click());
+    await p.getByText('2 já registrados. Confirmação do servidor recebida.',{exact:false}).waitFor();
     await p.getByRole('button',{name:'Consultar cadastro'}).evaluate(button=>button.click());
     await p.getByText('um@example.test',{exact:false}).first().waitFor();
     await p.getByText('dois@example.test',{exact:false}).first().waitFor();

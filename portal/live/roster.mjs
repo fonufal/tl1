@@ -26,6 +26,8 @@ function splitRow(s,separator){
  if(quoted)throw Error('Aspas não fechadas.');
  return [...columns,current.trim()];
 }
+export const ROSTER_INPUT_LIMIT=250;
+export const ROSTER_PREVIEW_ROWS=12;
 const headings={email:'email','e-mail':'email',name:'name',nome:'name',registration:'registration',matricula:'registration','matrícula':'registration'};
 export function previewRoster(raw){
  if(typeof raw!=='string'||textBytes(raw)>150000)throw Error('Lista inválida ou maior que 150 kB.');
@@ -51,7 +53,7 @@ export function previewRoster(raw){
    }catch{return {line,value:null}}
   });
  }
- if(!input.length||input.length>250)throw Error('Informe entre 1 e 250 linhas.');
+ if(!input.length||input.length>ROSTER_INPUT_LIMIT)throw Error('Informe entre 1 e '+ROSTER_INPUT_LIMIT+' linhas.');
  const rows=[],invalid=[],duplicates=[],conflicts=[],seen=new Map();
  for(const {value,line} of input){
   try{
@@ -97,18 +99,20 @@ export function classifyRosterRow(row,classId,assignment,enrollments){
 
 // Three rule-checked writes per new email. Keep two rows per transaction,
 // below the Firestore 20-call budget even if lookups are not cached (9 calls per row).
-export const ROSTER_INPUT_LIMIT=25;
 export const ROSTER_TRANSACTION_ROWS=2;
-export async function commitRosterChunks(rows,write) {
+export async function commitRosterChunks(rows,write,onProgress) {
  const done={added:0,indexed:0,unchanged:0};
+ let confirmed=0;
  for(let i=0;i<rows.length;i+=ROSTER_TRANSACTION_ROWS){
+  const chunk=rows.slice(i,i+ROSTER_TRANSACTION_ROWS);
   try {
-   const result=await write(rows.slice(i,i+ROSTER_TRANSACTION_ROWS));
+   const result=await write(chunk);
    for(const k of Object.keys(done))done[k]+=result[k];
+   confirmed+=chunk.length;
   } catch(error) {
-   if(i===0)throw error;
-   throw Object.assign(Error('Gravação interrompida. '+done.added+' novos, '+done.indexed+' regularizados e '+done.unchanged+' já registrados em lotes confirmados. Confira a mesma lista novamente antes de tentar concluir.'),{progress:done,cause:error});
+   throw Object.assign(Error('Gravação interrompida: '+confirmed+' de '+rows.length+' endereços em lotes confirmados ('+done.added+' novos, '+done.indexed+' regularizados e '+done.unchanged+' já registrados). O último lote pode ter sido gravado sem confirmação. Confira a mesma lista na mesma turma e confirme novamente para retomar sem duplicar vínculos.'),{progress:{...done,confirmed,total:rows.length},cause:error});
   }
+  onProgress?.({...done,confirmed,total:rows.length});
  }
  return done;
 }

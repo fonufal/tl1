@@ -49,6 +49,37 @@ try{
  await assertSucceeds(getDoc(cls(dbMonitor,'c1')));
  await assertFails(getDoc(live(dbMonitor)));
  await assertFails(getDocs(collection(dbMonitor,'portalV2Classes','c1','eligibleEmails')));
+ // Monitoria de quiz tem flag separada e não dá acesso a banco ou respostas.
+ const grant=async (scopes,active=true)=>env.withSecurityRulesDisabled(async c=>updateDoc(cls(c.firestore(),'c1','roles','monitor'),{scopes,active}));
+ const flag=async value=>env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'portalV2Config','current'),{quizMonitorEnabled:value}));
+ await grant(['quiz']);await assertFails(getDoc(live(dbMonitor)));
+ await flag(true);await assertSucceeds(getDoc(live(dbMonitor)));
+ await assertFails(getDoc(live(dbMonitor,'c2')));
+ await assertFails(getDoc(cls(dbMonitor,'c1','quizRuns','r1')));
+ await assertFails(getDocs(collection(dbMonitor,'portalV2Classes','c1','quizRuns','r1','rounds','s001','answers')));
+ await assertFails(getDoc(cls(dbMonitor,'c1','histories','a','quiz','r1')));
+ await assertFails(getDocs(collection(dbMonitor,'portalV2Activities')));
+ await assertFails(updateDoc(live(dbMonitor),{seconds:630,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{phase:'result',aggregate:{answered:1},updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{phase:'closed',closeMode:'monitor',correct:0,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{phase:'closed',closeMode:'teacher',updatedAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(live(c.firestore()),{seconds:90}));
+ await assertSucceeds(updateDoc(live(dbMonitor),{seconds:120,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{seconds:121,updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(live(dbMonitor),{phase:'closed',closeMode:'monitor',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{phase:'question',updatedAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(live(c.firestore()),{phase:'question',seconds:600,closeMode:'',openedAt:Timestamp.fromMillis(Date.now()-1000)}));
+ await grant(['quiz'],false);await assertFails(getDoc(live(dbMonitor)));
+ await grant(['presentations']);await flag(false);
+ // An otherwise valid enrollment or role must not bypass the active class list.
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'portalV2Config','current'),{classIds:['c2']}));
+ await assertFails(getDoc(live(dbA)));
+ await assertFails(getDoc(live(dbProjector)));
+ await assertFails(getDoc(cls(dbMonitor,'c1')));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'portalV2Config','current'),{classIds:['c1','c2']}));
+ await assertSucceeds(getDoc(live(dbA)));
+ await assertSucceeds(getDoc(live(dbProjector)));
+ await assertSucceeds(getDoc(cls(dbMonitor,'c1')));
  await assertFails(getDoc(cls(dbOutside,'c1','eligibleEmails','external@example.test')));
  await assertFails(getDoc(cls(dbA,'c1','eligibleEmails','new@fale.ufal.br')));
  const guestEmail='guest+alias@example.test';
@@ -64,11 +95,27 @@ try{
  await assertFails(getDoc(index(dbA,guestEmail)));
  await assertFails(getDoc(cls(guest,'c2','eligibleEmails',guestEmail)));
  await assertFails(setDoc(cls(dbAdmin,'c2','eligibleEmails',guestEmail),{active:true,uid:'',name:''}));
+ // Reject arbitrary names even when a student is authorized by email alone.
+ const forgedGuest=writeBatch(guest);
+ forgedGuest.update(cls(guest,'c1','eligibleEmails',guestEmail),{uid:'guest',boundAt:serverTimestamp()});
+ forgedGuest.set(cls(guest,'c1','members','guest'),{name:'Nome inventado',email:guestEmail,boundAt:serverTimestamp()});
+ await assertFails(forgedGuest.commit());
  const bindGuest=writeBatch(guest);
  bindGuest.update(cls(guest,'c1','eligibleEmails',guestEmail),{uid:'guest',boundAt:serverTimestamp()});
- bindGuest.set(cls(guest,'c1','members','guest'),{name:'',email:guestEmail,boundAt:serverTimestamp()});
+ bindGuest.set(cls(guest,'c1','members','guest'),{name:'Estudante',email:guestEmail,boundAt:serverTimestamp()});
  await assertSucceeds(bindGuest.commit());
  await assertSucceeds(getDoc(live(guest)));
+ assert.equal((await getDoc(cls(guest,'c1','members','guest'))).data().name,'Estudante');
+ const namedEmail='named@example.test',named=env.authenticatedContext('named',{...claims(namedEmail),name:'Nome Google'}).firestore();
+ const addNamed=writeBatch(dbAdmin);
+ addNamed.set(cls(dbAdmin,'c1','eligibleEmails',namedEmail),{active:true,uid:'',name:''});
+ addNamed.set(index(dbAdmin,namedEmail),{active:true,classId:'c1'});
+ await assertSucceeds(addNamed.commit());
+ const bindNamed=writeBatch(named);
+ bindNamed.update(cls(named,'c1','eligibleEmails',namedEmail),{uid:'named',boundAt:serverTimestamp()});
+ bindNamed.set(cls(named,'c1','members','named'),{name:'Nome Google',email:namedEmail,boundAt:serverTimestamp()});
+ await assertSucceeds(bindNamed.commit());
+ assert.equal((await getDoc(cls(named,'c1','members','named'))).data().name,'Nome Google');
  const audit=doc(dbAdmin,'portalV2Offers','2026.2','rosterAudit','event');
  await assertSucceeds(setDoc(audit,{by:'admin',email:guestEmail,action:'add',from:null,to:'c1',at:serverTimestamp()}));
  await assertFails(updateDoc(audit,{to:'c2'}));
@@ -128,5 +175,7 @@ try{
  });
  await assertSucceeds(getDoc(cls(dbA,'c1','histories','a','quiz','r1')));
  await assertFails(getDoc(live(dbA)));
+ await assertFails(getDoc(live(dbProjector)));
+ await assertFails(getDoc(cls(dbMonitor,'c1')));
  console.log('Testes negativos e positivos do namespace candidato concluídos.');
 }finally{await env.cleanup()}

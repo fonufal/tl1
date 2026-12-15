@@ -19,8 +19,9 @@ const dbStub=`
   if(window.__denyPilot && pilot)throw Error('revoked');
   return {uid:u.uid,isStudent:true,config:{voiceStudyEnabled:true,pilotOnly:pilot,pilotUntil:{toMillis:()=>Date.now()+300000}}};
  }
- export async function ownStudy(){return []}
- export async function saveStudySession(){return true}
+ window.__savedStudy=window.__savedStudy||[];
+ export async function ownStudy(){return window.__savedStudy}
+ export async function saveStudySession(row){window.__savedStudy.push(row);return true}
 `;
 const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css'};
 const server=createServer(async(req,res)=>{
@@ -45,7 +46,7 @@ try{
   const study={sessions:27,ratings:{signo:'rever'},units:{},recent:[]};
   localStorage.setItem('tl1-study-v1',JSON.stringify(study));
   localStorage.setItem('tl1-study-v1:synthetic',JSON.stringify(study));
-  localStorage.setItem('tl1-voice-consent-v2:synthetic','yes');
+  localStorage.setItem('tl1-voice-consent-v2:synthetic','no');
   localStorage.setItem('tl1-voice-imported-v2:synthetic','yes');
   localStorage.setItem('tl1-voice-legacy-claim-v2','synthetic');
   localStorage.setItem('fixture','done');
@@ -54,23 +55,59 @@ try{
  await normal.goto(base+'/voz-alta-preview.html#estudo');
  await normal.getByText('Histórico da conta conferido.',{exact:false}).waitFor({state:'attached'});
  assert.match(await normal.locator('#study-stats').textContent(),/27/);
- assert.match(await normal.locator('#study-sync-opt').textContent(),/Pausar/);
+ assert.match(await normal.locator('#study-sync-opt').textContent(),/Retomar/);
  const original=await normal.evaluate(()=>[...Object.entries(localStorage)].sort());
  const pilot=await ctx.newPage();
  await pilot.goto(base+'/_piloto-tl1/voz-alta-preview.html#estudo');
  await pilot.getByText('Histórico da conta conferido.',{exact:false}).waitFor({state:'attached'});
  assert.doesNotMatch(await pilot.locator('#study-stats').textContent(),/27/);
- assert.match(await pilot.locator('#study-sync-opt').textContent(),/Sincronizar próximas/);
+ assert.match(await pilot.locator('#study-sync-opt').textContent(),/só neste navegador/);
  assert.equal(await pilot.locator('#study-sync-import').evaluate(el=>el.hidden),true);
- pilot.on('dialog',d=>d.accept());
- await pilot.locator('#study-sync-opt').evaluate(b=>b.click());
- assert.equal(await pilot.evaluate(()=>localStorage.getItem('tl1-pilot:tl1-voice-consent-v2:synthetic')),'yes');
+ assert.equal(await pilot.evaluate(()=>localStorage.getItem('tl1-pilot:tl1-voice-consent-v2:synthetic')),null);
+ // Same event as the real autoevaluation button, without any opt-in click.
+ const emit=page=>page.evaluate(()=>{
+  const c=window.TL1_CONCEPTS[0];
+  window.dispatchEvent(new CustomEvent('tl1-study-rating',{detail:{concept:c.id,unit:c.unit,rating:'consegui'}}));
+ });
+ await emit(normal);
+ assert.equal(await normal.evaluate(()=>window.__savedStudy.length),0);
+ await emit(pilot);
+ await pilot.waitForFunction(()=>window.__savedStudy.length===1);
+ assert.equal(await pilot.evaluate(()=>window.__savedStudy[0].origin),'portal-study');
+
+ // An established authorized session queues while offline and confirms only after reconnect.
+ await ctx.setOffline(true);
+ await emit(pilot);
+ await pilot.getByText('Sem conexão.',{exact:false}).waitFor({state:'attached'});
+ assert.equal(await pilot.evaluate(()=>window.__savedStudy.length),1);
+ assert.equal(await pilot.locator('#study-server-history').evaluate(el=>el.hidden),true);
+ assert.ok(await pilot.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('tl1-pilot:tl1-voice-pending-v2:synthetic:'))));
+ await ctx.setOffline(false);
+ await pilot.waitForFunction(()=>window.__savedStudy.length===2);
+
+ // Existing device-only history still needs its OWN explicit confirmation.
+ await pilot.evaluate(()=>{
+  const c=window.TL1_CONCEPTS[0];
+  localStorage.setItem('tl1-pilot:tl1-study-v1',JSON.stringify({sessions:1,ratings:{[c.id]:'rever'},units:{},recent:[]}));
+  window.dispatchEvent(new Event('focus'));
+ });
+ await pilot.waitForFunction(()=>document.querySelector('#study-sync-import').hidden===false);
+ assert.equal(await pilot.evaluate(()=>window.__savedStudy.length),2);
+ pilot.once('dialog',d=>d.dismiss());
+ await pilot.locator('#study-sync-import').evaluate(b=>b.click());
+ assert.equal(await pilot.evaluate(()=>window.__savedStudy.length),2);
+ pilot.once('dialog',d=>d.accept());
+ await pilot.locator('#study-sync-import').evaluate(b=>b.click());
+ await pilot.waitForFunction(()=>window.__savedStudy.length===3);
+ assert.equal(await pilot.evaluate(()=>window.__savedStudy[2].origin),'local-legacy');
+ assert.equal(await pilot.evaluate(()=>Object.hasOwn(window.__savedStudy[2],'practicedAt')),false);
+ assert.ok(await pilot.evaluate(()=>localStorage.getItem('tl1-pilot:tl1-study-v1')));
  await pilot.evaluate(()=>{window.__denyPilot=true;window.dispatchEvent(new Event('focus'))});
  await pilot.getByText('Histórico vinculado indisponível neste piloto.',{exact:false}).waitFor({state:'attached'});
  assert.equal(await pilot.locator('#study-server-history').evaluate(el=>el.hidden),true);
  assert.equal(await pilot.locator('#study-sync-opt').evaluate(el=>el.hidden),true);
  for(const [k,v] of original)assert.equal(await normal.evaluate(k=>localStorage.getItem(k),k),v,k);
- console.log('Dois caminhos reais no mesmo Chromium: legado, conta, consentimento, revogação e retorno separados; Firebase simulado.');
+ console.log('Dois caminhos reais no mesmo Chromium: sincronização automática, escolha local anterior, fila offline, importação expressa e revogação; Firebase simulado.');
 }finally{
  await browser?.close();
  await new Promise(ok=>server.close(ok));

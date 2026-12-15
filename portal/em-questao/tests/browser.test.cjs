@@ -7,12 +7,12 @@ const fixture=`
  let active=null,own=null,joined=false,cb=null,logged=true,bank=[];
  const lobby={runId:'r1',title:'Atividade fictícia',total:1,phase:'lobby',index:-1};
  const step={...lobby,index:0,phase:'question',stepId:'s001',type:'reconsider',prompt:'Enunciado fictício para conferência',options:['Alfa','Beta'],confidenceEnabled:true,openedAt:{toMillis:()=>Date.now()},seconds:30};
- export const context=async()=>({uid:'fixture',admin:role==='admin',activeClassId:role==='student'?'a':null,mainClassId:'a',classes:[{id:'a',label:'Turma de teste',term:'HOM',role},...(role==='student'?[{id:'archive',status:'archived',label:'Oferta anterior',term:'ANT',role:'historical'}]:[])],config:{}});
+ export const context=async()=>({uid:'fixture',admin:role==='admin',activeClassId:role==='student'?'a':null,mainClassId:'a',classes:[{id:'a',label:'Turma de teste',term:'HOM',role,scopes:role==='monitor'?['quiz']:[]},...(role==='student'?[{id:'archive',status:'archived',label:'Oferta anterior',term:'ANT',role:'historical'}]:[])],config:{quizEnabled:true,quizMonitorEnabled:role==='monitor'}});
  let watcher;
  export const watchAuth=f=>{watcher=f;setTimeout(()=>f({uid:'fixture'}),0);return ()=>{}};
  export const login=async()=>watcher({uid:'fixture'});
  export const logout=async()=>{logged=false;watcher(null)};
- export const watchLive=(c,f)=>{cb=f;active=role==='student'?lobby:role==='projector'?step:null;setTimeout(()=>f(active,false),0);return ()=>{}};
+ export const watchLive=(c,f)=>{cb=f;active=role==='student'?lobby:['projector','monitor'].includes(role)?step:null;setTimeout(()=>f(active,false),0);return ()=>{}};
  export const getJoined=async()=>joined;
  export const ownAnswer=async()=>own;
  export const acknowledge=async()=>{joined=true;setTimeout(()=>{active=step;cb(active,false)},20);return true};
@@ -27,6 +27,7 @@ const fixture=`
  export const close=async()=>{cb(active={...step,phase:'result',correct:1,explanation:'Justificativa fictícia',aggregate:{counts:[0,1],answered:1,missing:0,participants:1}},false)};
  export const finish=async()=>{cb(active={...step,phase:'ended'},false)};
  export const extend=async()=>{};
+ export const monitorAction=async(c,v,action)=>{if(role!=='monitor')throw Error('Denied');cb(active=action==='close'?{...v,phase:'closed'}:{...v,seconds:v.seconds+30},false);return true};
  `;
 test('Entrada aprovada, controles e privacidade de apresentação em Chromium desktop e celular emulado', async()=>{
  const server=http.createServer(async(req,res)=>{
@@ -57,6 +58,13 @@ test('Entrada aprovada, controles e privacidade de apresentação em Chromium de
   assert.equal(await projector.getByRole('button',{name:'Encerrar respostas'}).count(),0);
   assert.equal(await projector.getByText('Resposta esperada').count(),0);
   assert.equal(await projector.getByRole('button',{name:'Tela cheia'}).count(),1);
+  const mon=await desktop.newPage();mon.on('pageerror',e=>errors.push(e.message));
+  await mon.goto(url+'?role=monitor#monitor');await mon.getByRole('button',{name:'Prorrogar 30 segundos'}).waitFor();
+  assert.equal(await mon.getByRole('link',{name:'Banco'}).count(),0);
+  await mon.getByRole('button',{name:'Prorrogar 30 segundos'}).click();
+  mon.on('dialog',d=>d.accept());await mon.getByRole('button',{name:'Encerrar coleta de respostas'}).click();
+  await mon.getByText('Aguardando apuração docente',{exact:true}).waitFor();
+  await mon.goto(url+'?role=monitor#admin');await mon.getByRole('heading',{name:'ACESSO RESTRITO'}).waitFor();
   const t=await desktop.newPage();t.on('pageerror',e=>errors.push(e.message));
   await t.goto(url+'?role=admin#builder');await t.getByLabel('Título',{exact:true}).fill('Pacote em rascunho');
   await t.getByLabel('Unidade',{exact:true}).fill('Unidade fictícia');

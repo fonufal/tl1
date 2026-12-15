@@ -9,12 +9,13 @@ if(!out||basename(out)!=='_piloto-tl1')throw Error('Indique um diretório novo c
 const files=[
  'assets/css/styles.css','assets/js/app.js','data/conceitos.js','data/leituras.js',
  'voz-alta.html','voz-alta-preview.html','apresentacoes/firebase-config.js',
- 'portal/tl1.css','portal/voz-alta.css',
+ 'portal/tl1.css','portal/voz-alta.css','portal/atendimento/index.html',
  ...['acesso.css','acesso.js','course-api.mjs','course-core.mjs','course-ui.mjs','index.html'].map(x=>'portal/acesso/'+x),
- ...['live.html','module.css','presentation-core.mjs','presentation-firebase.js','presentation-live.js'].map(x=>'portal/apresentacoes/'+x),
- ...['candidata.html','candidata.mjs','core.mjs','firebase.mjs','frequencia.css'].map(x=>'portal/frequencia/'+x),
+ ...['live.html','module.css','presentation-core.mjs','presentation-firebase.js','presentation-live.js','peer-core.mjs','peer-store.mjs'].map(x=>'portal/apresentacoes/'+x),
+ ...['candidata.html','candidata.mjs','core.mjs','firebase.mjs','frequencia.css','qr-start.html','qr-end.html','qr-service-client.mjs'].map(x=>'portal/frequencia/'+x),
+ ...['inicio/index.html','fim/index.html','check-in.mjs','entry.mjs','service.mjs','ui.mjs'].map(x=>'portal/frequencia/qr/'+x),
  ...['homologacao.html','live-store.js','live-ui.js','model.mjs','questao.css'].map(x=>'portal/em-questao/'+x),
- ...['core.mjs','firebase.js','roster.mjs','voice-study-ui.mjs','voice-study.mjs'].map(x=>'portal/live/'+x),
+ ...['core.mjs','firebase.js','roster.mjs','voice-study-ui.mjs','voice-study.mjs','files-bridge.mjs'].map(x=>'portal/live/'+x),
 ];
 await mkdir(out);
 const entry='portal/acesso/';

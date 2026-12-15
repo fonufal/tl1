@@ -1,5 +1,5 @@
 import * as fb from './live-store.js';
-import {ABC,CONF,TYPES,escapeHtml as e,validatePackage,moveStep,csv} from './model.mjs';
+import {ABC,CONF,TYPES,escapeHtml as e,validateBatch,validatePackage,moveStep,csv,controllerWork} from './model.mjs';
 const stage=document.querySelector('#stage'),nav=document.querySelector('#live-nav'),status=document.querySelector('#live-status');
 let ctx=null, cid='', live=null, synced=false, sub, scopeVersion=0, ownVersion=0, ownKey='', joined=false, stored=null, selected=null, confidence='', waiting=false, lastAuto='', listening=false, bank=[], listing=[], editor=null, stageId='', history=[], detail=null, report=null, counts=null, refreshId=0;
 const empty=()=>({version:1,title:'',unit:'',source:'',questions:[],steps:[]});
@@ -16,17 +16,21 @@ const actions=(...x)=>'<div class="eq-actions">'+x.join('')+'</div>';
 const selectedClass=()=>ctx?.classes.find(x=>x.id===cid);
 const isActiveClass=x=>x?.active!==false&&(!x?.status||x.status==='active');
 const canProject=()=>ctx?.admin||selectedClass()?.canProject===true||selectedClass()?.role==='projector';
+const quizEnabled=()=>ctx?.config?.quizEnabled===true;
+const canMonitor=()=>!ctx?.admin&&ctx?.config?.quizMonitorEnabled===true&&selectedClass()?.role==='monitor'&&selectedClass()?.scopes?.includes('quiz')&&isActiveClass(selectedClass());
 const canAnswer=()=>Boolean(ctx&&!ctx.admin&&ctx.activeClassId===cid&&selectedClass()?.role==='student');
 const ts=x=>x?.toMillis?.()??0;
 const nowMs=()=>Date.now();
-function remain(){return Math.max(0,Math.ceil((ts(live?.openedAt)+1000*(live?.seconds??0)-nowMs())/1000))}
+function remain(){const now=ctx?.admin&&Number.isFinite(serverNow())?serverNow():nowMs();return Math.max(0,Math.ceil((ts(live?.openedAt)+1000*(live?.seconds??0)-now)/1000))}
 function show(html,mode=''){
  const f=document.fullscreenElement;
  if(f?.classList.contains('eq-project')&&mode==='eq-project'){f.innerHTML=html;return}
  stage.innerHTML='<section class="eq-page '+mode+'">'+html+'</section>';
 }
 function emitError(err){console.warn('Operação Em questão não confirmada.',err?.code||'application');msg(err?.code==='permission-denied'?'Operação não autorizada ou prazo encerrado.':err?.code==='unavailable'?'Não foi possível confirmar com o servidor. Tente novamente quando estiver on-line.':err?.message||'Operação não confirmada.')}
-let workGeneration=0,signingOut=false;
+let workGeneration=0,signingOut=false,reconnectTimer=null,clockSample=null,clockPending=false,nextClockSample=0;
+function resetClock(){clockSample=null;clockPending=false;nextClockSample=0}
+function serverNow(){return clockSample?clockSample.server+performance.now()-clockSample.monotonic:NaN}
 async function work(fn){
  if(waiting)return;
  const generation=++workGeneration;waiting=true;msg('');stage.setAttribute('aria-busy','true');
@@ -34,17 +38,27 @@ async function work(fn){
  finally{if(generation===workGeneration){waiting=false;stage.removeAttribute('aria-busy');render()}}
 }
 function subscribe(){
- sub?.();sub=null;scopeVersion++;ownVersion++;ownKey='';stageId='';live=null;synced=false;joined=false;stored=null;counts=null;lastAuto='';listening=false;
- if(!ctx||!cid||(!ctx.admin&&!canAnswer()&&!canProject())){render();return}
+ clearTimeout(reconnectTimer);reconnectTimer=null;
+ sub?.();sub=null;resetClock();scopeVersion++;ownVersion++;ownKey='';stageId='';live=null;synced=false;joined=false;stored=null;counts=null;lastAuto=null;listening=false;
+ if(!ctx||!cid||!quizEnabled()||(!ctx.admin&&!canAnswer()&&!canProject()&&!canMonitor())){render();return}
  const token=scopeVersion;listening=true;
  sub=fb.watchLive(cid,(value,cached)=>{
-  if(token!==scopeVersion)return;
+  if(token!==scopeVersion||!navigator.onLine)return;
+  const wasSynced=synced;
+  if(value?.runId!==live?.runId&&!cached)resetClock();
   synced=!cached;live=cached?null:value;
   if(route()==='builder'&&editor)preserveEditor();
   const k=(live?.runId??'')+'/'+(live?.stepId??'');
-  if(k!==stageId||cached){stageId=k;joined=false;stored=null;selected=null;confidence='';ownVersion++;ownKey=''}
+  if(k!==stageId||cached){stageId=k;joined=false;stored=null;selected=null;confidence='';ownVersion++;ownKey='';counts=null;refreshId++}
+  if(!wasSynced&&synced&&status.textContent==='Sem conexão confirmada. Nenhum registro foi declarado concluído.')msg('');
   render();refreshOwn();refreshCounts();
- },err=>{if(token===scopeVersion){synced=false;live=null;listening=false;render();emitError(err)}});
+ },err=>{
+  if(token!==scopeVersion)return;
+  synced=false;live=null;listening=false;ownVersion++;ownKey='';counts=null;refreshId++;render();emitError(err);
+  if(['unavailable','deadline-exceeded','aborted','internal'].includes(err?.code)){
+   reconnectTimer=setTimeout(()=>{if(token===scopeVersion&&navigator.onLine)subscribe()},3000);
+  }
+ });
  render();
 }
 async function refreshOwn(){
@@ -55,7 +69,7 @@ async function refreshOwn(){
   const inRun=await fb.getJoined(c,v);
   const answer=inRun&&v.stepId?await fb.ownAnswer(c,v):null;
   if(token!==ownVersion)return;
-  joined=inRun;stored=answer;render();
+  joined=joined||inRun;if(answer)stored=answer;render();
  }catch(err){if(token===ownVersion){ownKey='';emitError(err)}}
 }
 async function refreshCounts(){
@@ -64,7 +78,7 @@ async function refreshCounts(){
  try{const n=await fb.counts(c,v);if(id===refreshId&&cid===c&&live?.runId===v.runId&&live?.stepId===v.stepId){counts=n;const el=document.querySelector('#teacher-counts');if(el)el.textContent=n.answered+' respostas / '+n.participants+' participantes'}}catch(err){if(id===refreshId)counts=null}
 }
 function classChooser(){
- if(!ctx?.admin&&selectedClass()?.role!=='projector')return '';
+ if(!ctx?.admin&&selectedClass()?.role!=='projector'&&!canMonitor())return '';
  if((ctx?.classes.length??0)<2)return '';
  return '<label class="eq-field"><span>Turma</span><select id="class">'+escOptions(ctx.classes.map(x=>[x.id,x.label||x.id]),cid)+'</select></label>';
 }
@@ -81,7 +95,7 @@ function bars(v){
  const n=a.answered||0;
  const b=a.counts.map((x,i)=>'<div class="eq-bar-label"><span>'+ABC[i]+' · '+e(v.options[i])+'</span><strong>'+e(x)+' / '+e(n)+'</strong></div><div class="eq-bar'+(v.correct===i?' correct':'')+'" aria-hidden="true"><span style="width:'+Math.max(0,Math.min(100,100*x/(n||1)))+'%"></span></div>').join('');
  const conf=a.confidence&&v.type!=='hypothesis'?'<h3>Confiança e respostas esperadas</h3><ul>'+Object.entries(a.confidence).map(([k,x])=>'<li>'+e(CONF[k])+': '+e(x.correct)+'/'+e(x.n)+' respostas esperadas</li>').join('')+'</ul>':'';
- const pair=a.paired?'<h3>Comparação pareada</h3><p>'+e(a.paired.n)+' participantes responderam às duas etapas. '+(Number.isInteger(a.paired.changed)?e(a.paired.changed)+' mudaram de resposta.':'Respostas esperadas: '+e(a.paired.initial)+' antes e '+e(a.paired.final)+' depois.')+' Isso descreve as respostas, sem apontar causa.</p>':'';
+ const pair=a.paired?'<h3>Comparação pareada</h3><p>'+e(a.paired.n)+' participantes responderam às duas etapas. '+(Number.isInteger(a.paired.changed)?e(a.paired.changed)+' mudaram de resposta. '+(a.paired.hypothesisComparison?'Respostas alinhadas à expectativa: '+e(a.paired.initial)+' antes, '+e(a.paired.final)+' depois; '+e(a.paired.toward)+' passaram à esperada e '+e(a.paired.away)+' fizeram o percurso inverso.':''):'Respostas esperadas: '+e(a.paired.initial)+' antes e '+e(a.paired.final)+' depois.')+' Isso descreve as respostas, sem apontar causa.</p>':'';
  return '<p>'+e(n)+' respostas entre '+e(a.participants)+' participantes · '+e(a.missing)+' sem resposta.</p>'+b+(v.type!=='hypothesis'&&v.correct!=null?'<div class="eq-explanation"><strong>Resposta esperada: '+ABC[v.correct]+'</strong><p>'+e(v.explanation)+'</p></div>':'')+conf+pair;
 }
 function student(){
@@ -96,10 +110,10 @@ function student(){
  }
  show('<div class="student-main">'+head('ATIVIDADE EM SALA','EM QUESTÃO')+classChooser()+body+'</div>');
  chooseClassBindings();drawClock();
- on('join',()=>work(async()=>{const k=scopeVersion,out=await fb.acknowledge(cid,v);if(k!==scopeVersion)return;joined=out;msg(out?'Participação confirmada.':'Participação não confirmada.')}));
+ on('join',()=>work(async()=>{const k=scopeVersion,out=await fb.acknowledge(cid,v);if(k!==scopeVersion||!synced)return;joined=out;msg(out?'Participação confirmada.':'Participação não confirmada.')}));
  stage.querySelectorAll('[data-choice]').forEach(b=>b.onclick=()=>{selected=Number(b.dataset.choice);for(const t of stage.querySelectorAll('[data-choice]'))t.setAttribute('aria-pressed',String(t===b));if(document.querySelector('#send'))document.querySelector('#send').disabled=false});
  document.querySelector('#confidence')?.addEventListener('change',t=>confidence=t.target.value);
- on('send',()=>work(async()=>{const k=scopeVersion,step=v.stepId,r=await fb.answer(cid,v,selected,confidence);if(k===scopeVersion&&step===live?.stepId)stored=r.saved;msg(r.same?'Resposta confirmada.':'Já havia uma resposta confirmada. A primeira foi preservada.')}));
+ on('send',()=>work(async()=>{const k=scopeVersion,step=v.stepId,r=await fb.answer(cid,v,selected,confidence);if(k!==scopeVersion||!synced||step!==live?.stepId)return;stored=r.saved;msg(r.same?'Resposta confirmada.':'Já havia uma resposta confirmada. A primeira foi preservada.')}));
 }
 function project(){
  const v=live;
@@ -111,6 +125,13 @@ function project(){
  }
  show(head('PROJEÇÃO',v?.phase==='result'?'RESULTADOS':'EM QUESTÃO')+classChooser()+body+'<div class="eq-project-tools">'+button('full',document.fullscreenElement?'Sair da tela cheia':'Tela cheia ↗')+'</div>','eq-project');
  chooseClassBindings();drawClock();on('full',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(stage.firstElementChild?.requestFullscreen)await stage.firstElementChild.requestFullscreen();else msg('Tela cheia indisponível neste navegador.');project()}catch{msg('Não foi possível usar tela cheia.')}});
+}
+function monitor(){
+ const v=live, active=synced&&v?.phase==='question', controls=active?actions(button('monitor-close','Encerrar coleta de respostas',true),button('monitor-extend','Prorrogar 30 segundos',false,v.seconds+30>600)):'';
+ show(head('MONITORIA','EM QUESTÃO')+'<div class="eq-grid"><div>'+classChooser()+'<h2>'+e(v?.title||'Sessão da turma')+'</h2><p>'+e(!synced?'Aguardando confirmação do servidor':({lobby:'Aguardando início pelo professor',question:'Respostas abertas',closed:'Aguardando apuração docente',result:'Apuração disponível',finalizing:'Conclusão docente',ended:'Sessão concluída'}[v?.phase]||'Nenhuma sessão ativa'))+'</p>'+(active?phaseLine(v)+timer():'')+(synced&&v?.phase==='result'?bars(v):'')+controls+'</div><div class="eq-rule"><p>A monitoria pode prorrogar a etapa ativa ou encerrar a coleta. A abertura de etapas, a apuração e a publicação dos resultados são atribuições do professor.</p></div></div>');
+ chooseClassBindings();drawClock();
+ on('monitor-extend',()=>work(()=>fb.monitorAction(cid,v,'extend')));
+ on('monitor-close',()=>{if(confirm('Encerrar a coleta de respostas desta etapa?'))work(()=>fb.monitorAction(cid,v,'close'))});
 }
 function admin(){
  const v=live;let controls='';
@@ -172,15 +193,21 @@ function builder(){
  on('save-draft',()=>work(async()=>{preserveEditor();validatePackage(p);await fb.saveVersion(p,editor.seconds,editor.scope,editor.previous);editor=null;msg('Rascunho confirmado no banco privado.');setRoute('bank')}));
 }
 function importPage(){
- show(head('ÁREA DOCENTE','IMPORTAR')+'<div class="eq-grid"><div><h2>Atividade preparada fora do portal</h2><p>Cole um pacote JSON v1 ou selecione o arquivo. Nada é salvo antes da revisão.</p><label class="eq-field"><span>Arquivo JSON</span><input type="file" id="file" accept=".json,application/json"></label><label class="eq-field"><span>JSON da atividade</span><textarea id="json" rows="13"></textarea></label>'+actions(button('verify-json','Conferir importação ↗',true),link('builder','Montar manualmente'))+'</div><div id="import-preview"><h2>Conferência antes de salvar</h2><p>Nenhum pacote conferido.</p></div></div>');
+ show(head('ÁREA DOCENTE','IMPORTAR')+'<div class="eq-grid"><div><h2>Atividade preparada fora do portal</h2><p>Cole um pacote JSON v1 ou um lote docente de atividades. Nada é salvo antes da conferência.</p><label class="eq-field"><span>Arquivo JSON</span><input type="file" id="file" accept=".json,application/json"></label><label class="eq-field"><span>JSON da atividade</span><textarea id="json" rows="13"></textarea></label>'+actions(button('verify-json','Conferir importação ↗',true),link('builder','Montar manualmente'))+'</div><div id="import-preview"><h2>Conferência antes de salvar</h2><p>Nenhum pacote conferido.</p></div></div>');
  const input=document.querySelector('#json'), target=document.querySelector('#import-preview');
  let pending=null;
  const reset=()=>{pending=null;target.innerHTML='<h2>Conferência antes de salvar</h2><p>Nenhum pacote conferido.</p>'};
  input.oninput=reset;
- document.querySelector('#file').onchange=async ev=>{reset();const f=ev.target.files?.[0];if(!f)return;if(f.size>150000){msg('O pacote excede 150 kB.');return}input.value=await f.text();reset()};
+ document.querySelector('#file').onchange=async ev=>{reset();const f=ev.target.files?.[0];if(!f)return;if(f.size>750000){msg('O arquivo excede 750 kB.');return}input.value=await f.text();reset()};
  on('verify-json',()=>{
   reset();msg('');
-  try{if(new TextEncoder().encode(input.value).length>150000)throw Error('O pacote excede 150 kB.');const pkg=JSON.parse(input.value), steps=validatePackage(pkg);pending=pkg;
+  try{if(new TextEncoder().encode(input.value).length>750000)throw Error('O arquivo excede 750 kB.');const pkg=JSON.parse(input.value);
+   if(pkg?.format==='tl1-em-questao-batch-v1'){
+    const batch=validateBatch(pkg);pending=batch;
+    target.innerHTML='<h2>Lote docente · '+e(batch.activities.length)+' atividades</h2><p>TODAS · rascunhos privados · nenhuma publicação automática</p><div class="eq-list">'+batch.activities.map(p=>'<div><div><strong>'+e(p.title)+'</strong><small>'+e(p.questions.length)+' questões · '+e(p.steps.length)+' etapas</small><details><summary>Conferir conteúdo e gabarito</summary>'+p.questions.map(q=>'<p>'+e(q.prompt)+'</p><ol type="A">'+q.options.map(o=>'<li>'+e(o)+'</li>').join('')+'</ol><p>Resposta esperada: '+ABC[q.correct]+' — '+e(q.explanation)+'</p><small>'+e(q.source)+'</small>').join('')+'</details></div></div>').join('')+'</div>'+actions(button('save-batch','Importar como rascunhos ↗',true))+'<p class="eq-note">Lote retomável; não aprova nem ativa. Validação estrutural não substitui revisão acadêmica.</p>';
+    on('save-batch',()=>work(async()=>{if(pending!==batch||!ctx?.admin||!confirm('Importar todos como rascunhos privados?'))return;const result=await fb.saveBatchDrafts(batch,x=>msg(x.added+' novos, '+x.unchanged+' existentes / '+x.total+' atividades.'));pending=null;msg(result.added+' rascunhos importados; '+result.unchanged+' existentes. Nenhum publicado.');await loadBank();setRoute('bank')}));return;
+   }
+   const steps=validatePackage(pkg);pending=pkg;
    target.innerHTML='<h2>'+e(pkg.title)+'</h2><div class="eq-list">'+steps.map(s=>'<div><div><strong>'+e(TYPES[s.type])+'</strong><p>'+e(s.prompt)+'</p><ol type="A">'+s.options.map(o=>'<li>'+e(o)+'</li>').join('')+'</ol><p>Resposta esperada: '+ABC[s.correct]+'</p><p>'+e(s.explanation)+'</p></div></div>').join('')+'</div>'+actions(button('edit-json','Revisar no construtor ↗',true))+'<p class="eq-note">Validação estrutural. Verifique fontes e conteúdo.</p>';
    on('edit-json',()=>{if(!pending)return;draftFrom(null);editor.pkg=pending;setRoute('builder')});
   }catch(err){emitError(err)}
@@ -218,14 +245,16 @@ function mine(){
 function render(){
  const r=route();
  if(r==='builder'&&editor&&document.forms.metadata)preserveEditor();
- nav.innerHTML=ctx?([['student','Estudante'],['mine','Meus resultados'],...(ctx.admin?[['admin','Professor']]:[]),...(canProject()?[['project','Projeção']]:[])].map(([n,l])=>'<a href="#'+n+'"'+(r===n?' aria-current="page"':'')+'>'+l+'</a>').join('')+'<button type="button" class="secondary" id="logout">Sair</button>'):'';
+ nav.innerHTML=ctx?([['student','Estudante'],['mine','Meus resultados'],...(ctx.admin?[['admin','Professor']]:[]),...(canMonitor()?[['monitor','Monitoria']]:[]),...(canProject()?[['project','Projeção']]:[])].map(([n,l])=>'<a href="#'+n+'"'+(r===n?' aria-current="page"':'')+'>'+l+'</a>').join('')+'<button type="button" class="secondary" id="logout">Sair</button>'):'';
  on('logout',async()=>{if(signingOut)return;signingOut=true;resetPrivateState();msg('Encerrando a sessão…');try{await fb.logout()}catch{msg('Não foi possível confirmar a saída. Entre novamente para usar o portal.')}finally{signingOut=false;render()}});
  if(!ctx){landing();return}
+ if(r!=='mine'&&!quizEnabled()){show(head('EM QUESTÃO','EM QUESTÃO')+'<p>O módulo ao vivo não está habilitado.</p>'+actions(link('mine','Meus resultados')));return}
  if(r==='project'){
   if(!canProject()){show(head('EM QUESTÃO','ACESSO RESTRITO')+'<p>A projeção exige autorização para a turma.</p>');return}
   project();
  }else if(r==='mine')mine();
  else if(r==='student')student();
+ else if(r==='monitor'&&canMonitor())monitor();
  else if(!ctx.admin)show(head('EM QUESTÃO','ACESSO RESTRITO')+'<p>Esta área exige autorização docente.</p>');
  else if(r==='admin')admin();else if(r==='bank'||r==='activate')bankPage(r==='activate');
  else if(r==='builder')builder();else if(r==='import')importPage();else if(r==='history')historyPage();else if(r.startsWith('report/'))reportPage();else admin();
@@ -236,7 +265,7 @@ async function onRoute(){
  const id=++routeLoad,r=route(), c=cid;
  if(r!=='mine')detail=null;
  if(!r.startsWith('report/'))report=null;
- render();if(!ctx||!cid)return;
+ render();if(!ctx||!cid||(r!=='mine'&&!quizEnabled()))return;
  try{
   if(['bank','activate'].includes(r)&&ctx.admin){await loadBank()}
   if(r==='history'&&ctx.admin){const out=await fb.listRuns(c);if(id===routeLoad)listing=out.sort((a,b)=>ts(b.completedAt)-ts(a.completedAt))}
@@ -254,18 +283,51 @@ function resetPrivateState(){
 fb.watchAuth(async user=>{
  const token=resetPrivateState();
  if(!user){msg('');render();return}
- try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');cid=ctx.activeClassId||((ctx.admin||ctx.classes.some(c=>c.role==='projector'))?ctx.classes.find(c=>c.id===requestedClass)?.id:'')||ctx.mainClassId||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
+ try{const current=await fb.context();if(token!==authVersion)return;ctx=current;const requestedClass=new URLSearchParams(location.search).get('turma');const target=ctx.classes.find(c=>c.id===requestedClass),requestedStaff=route()==='monitor'&&target?.role==='monitor'&&target.scopes?.includes('quiz')&&ctx.config.quizMonitorEnabled===true||route()==='project'&&target?.role==='projector';cid=(ctx.admin||requestedStaff?target?.id:null)||ctx.activeClassId||ctx.mainClassId||ctx.classes[0]?.id||'';subscribe();onRoute()}catch(err){if(token===authVersion)emitError(err)}
 });
 addEventListener('hashchange',onRoute);
 addEventListener('online',()=>{if(ctx)subscribe()});
-addEventListener('offline',()=>{synced=false;live=null;ownVersion++;render();msg('Sem conexão confirmada. Nenhum registro foi declarado concluído.')});
+addEventListener('offline',()=>{
+ scopeVersion++;ownVersion++;refreshId++;workGeneration++;waiting=false;stage.removeAttribute('aria-busy');ownKey='';stageId='';synced=false;live=null;listening=false;counts=null;joined=false;stored=null;selected=null;confidence='';
+ sub?.();sub=null;resetClock();clearTimeout(reconnectTimer);reconnectTimer=null;render();msg('Sem conexão confirmada. Nenhum registro foi declarado concluído.');
+});
 document.addEventListener('fullscreenchange',()=>{if(route()==='project'&&canProject())project()});
-setInterval(()=>{
- drawClock();const v=live,k=v?.runId+'/'+v?.stepId;
- if(ctx?.config?.quizDeadlineCloseEnabled===true&&ctx?.admin&&route()==='admin'&&synced&&v?.phase==='question'&&remain()===0&&!waiting&&k!==lastAuto){
-  lastAuto=k;
-  work(async()=>{try{await fb.close(cid,v,{deadlineOnly:true})}catch(err){if(err?.code==='permission-denied')setTimeout(()=>{if(lastAuto===k)lastAuto=''},10000);throw err}});
+async function refreshControllerClock(v,scope,c){
+ const now=performance.now();
+ if(clockPending||now<nextClockSample)return;
+ clockPending=true;nextClockSample=now+15000;
+ try{
+  const server=await fb.sampleControllerClock(c,v);
+  if(scope!==scopeVersion||v.runId!==live?.runId)return;
+  const monotonic=performance.now();
+  clockSample={server,monotonic};
+  nextClockSample=monotonic+120000;
+ }catch(err){
+  if(scope===scopeVersion&&err?.code!=='unavailable'&&err?.code!=='deadline-exceeded')console.warn('Relógio servidor não confirmado nesta rodada.');
+ }finally{
+  if(scope===scopeVersion)clockPending=false;
  }
+}
+setInterval(()=>{
+ drawClock();
+ if(!quizEnabled()||!ctx?.admin||route()!=='admin'||!synced||waiting||!navigator.onLine)return;
+ const v=live,c=cid,scope=scopeVersion,deadline=ctx.config.quizDeadlineCloseEnabled===true;
+ if(deadline&&v?.phase==='question')void refreshControllerClock(v,scope,c);
+ const task=controllerWork(v,deadline,serverNow());
+ if(!task||(lastAuto?.key===task.key&&performance.now()<lastAuto.retryAt))return;
+ lastAuto={key:task.key,retryAt:performance.now()+10000};
+ work(async()=>{
+  try{
+   if(task.action==='finish')await fb.finish(c,v);
+   else await fb.close(c,v,{deadlineOnly:task.action==='expiry'});
+  }catch(err){
+   if(scope!==scopeVersion)return;
+   // The teacher machine may be ahead; only the Rules clock opens automatic closing.
+   if(task.action==='expiry'&&err?.code==='permission-denied')return;
+   throw err;
+  }
+ });
 },500);
+
 setInterval(()=>{if(document.visibilityState==='visible')refreshCounts()},20000);
 render();

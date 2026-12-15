@@ -16,7 +16,8 @@ function cfg_(){
  const c=JSON.parse(raw);
  if(c.enabled!==true||!c.projectId||!c.firebaseApiKey||!c.calendarId||!Array.isArray(c.conflictCalendarIds)||!c.conflictCalendarIds.length||!c.term||!c.ownerEmail||!c.room||typeof c.pilot!=='boolean'||!/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(c.meetUrl||''))throw Error('Agendamento indisponível.');
  if(c.calendarAccess!=='app-created'||!validAppCalendarId_(c.calendarId)||c.calendarId!==props.getProperty('TL1_BOOKING_APP_CALENDAR_ID')||!c.primaryCalendarId||c.calendarId===c.primaryCalendarId||c.conflictCalendarIds.length!==1||c.conflictCalendarIds[0]!==c.calendarId)throw Error('Agenda dedicada não confirmada.');
- if(!c.pilot&&c.externalConflictsPolicy!=='manual-confirmed')throw Error('Política de bloqueios externos não autorizada.');
+ validateAvailabilityPolicy_(c);
+ if(!c.pilot&&props.getProperty('TL1_BOOKING_APP_CALENDAR_MODE')!=='production')throw Error('Agenda de produção não provisionada.');
  if(c.pilot){
   pilotStudents_(c);
  }
@@ -79,6 +80,55 @@ function provisionPilotCalendar_(){
   return {created:true,id:created.id};
  }finally{lock.releaseLock()}
 }
+// Private list of explicitly chosen calendars; only Freebusy may query these.
+function validateAvailabilityPolicy_(c){
+ const ids=c.availabilityCalendarIds;
+ if(c.externalConflictsPolicy==='freebusy-confirmed'){
+  if(!Array.isArray(ids)||ids.length<1||ids.length>20||new Set(ids).size!==ids.length||
+    ids.some(id=>typeof id!=='string'||id.length>254||!(/^[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(id))||id===c.calendarId)||
+    (!c.pilot&&!ids.includes(c.primaryCalendarId))||(c.pilot&&ids.includes(c.primaryCalendarId)))throw Error('Lista de agendas para disponibilidade não confirmada.');
+ }else if((!c.pilot&&c.externalConflictsPolicy!=='manual-confirmed')||(ids!==undefined&&(!Array.isArray(ids)||ids.length)))throw Error('Política de bloqueios externos não autorizada.');
+}
+function externalBusy_(c,slots){
+ validateAvailabilityPolicy_(c);
+ if(c.externalConflictsPolicy!=='freebusy-confirmed'||!slots.length)return [];
+ const ids=c.availabilityCalendarIds,min=slots[0].start,max=slots[slots.length-1].end;
+ // No CalendarList enumeration, event reads, titles, descriptions or attendees.
+ const r=Calendar.Freebusy.query({timeMin:min,timeMax:max,timeZone:'America/Maceio',groupExpansionMax:1,calendarExpansionMax:ids.length,items:ids.map(id=>({id}))});
+ if(!r||!r.calendars||Object.keys(r.groups||{}).length||Object.keys(r.calendars).length!==ids.length)throw Error('Disponibilidade externa não confirmada. Tente novamente.');
+ const out=[];
+ for(const id of ids){
+  const cal=r.calendars[id];
+  if(!cal||cal.errors?.length||!Array.isArray(cal.busy))throw Error('Disponibilidade externa não confirmada. Tente novamente.');
+  for(const b of cal.busy){
+   const start=calendarBoundary_({dateTime:b.start}),end=calendarBoundary_({dateTime:b.end});
+   if(Date.parse(start)>=Date.parse(end))throw Error('Disponibilidade externa não confirmada. Tente novamente.');
+   out.push({start,end});
+  }
+ }
+ return out;
+}
+// Separate production project, never reuse a pilot calendar or change primary.
+function provisionProductionCalendar_(){
+ const props=PropertiesService.getScriptProperties(),c=JSON.parse(props.getProperty('TL1_BOOKING_CONFIG')||'{}');
+ if(c.enabled!==false||c.pilot!==false||!/^20\d{2}\.[12]$/.test(c.term||'')||!c.primaryCalendarId||!c.ownerEmail)throw Error('Configure produção desativada antes de criar a agenda.');
+ const lock=LockService.getScriptLock();if(!lock.tryLock(1000))throw Error('Provisionamento ocupado.');
+ try{
+  const previous=props.getProperty('TL1_BOOKING_APP_CALENDAR_ID');
+  if(previous){
+   if(props.getProperty('TL1_BOOKING_APP_CALENDAR_MODE')!=='production'||!validAppCalendarId_(previous)||previous===c.primaryCalendarId||Calendar.Calendars.get(previous)?.id!==previous)throw Error('Não reutilize a agenda do piloto. Confira o projeto.');
+   return {created:false,id:previous};
+  }
+  if(props.getProperty('TL1_BOOKING_CALENDAR_PROVISIONING'))throw Error('Tentativa anterior não confirmada. Confira antes de repetir.');
+  props.setProperty('TL1_BOOKING_CALENDAR_PROVISIONING','pending-production');
+  const cal=Calendar.Calendars.insert({summary:'Atendimento TL1',description:'Agenda exclusiva de atendimento individual da disciplina.',timeZone:'America/Maceio'});
+  if(!validAppCalendarId_(cal?.id)||cal.id===c.primaryCalendarId)throw Error('Agenda não confirmada.');
+  props.setProperty('TL1_BOOKING_APP_CALENDAR_ID',cal.id);
+  props.setProperty('TL1_BOOKING_APP_CALENDAR_MODE','production');
+  props.deleteProperty('TL1_BOOKING_CALENDAR_PROVISIONING');
+  return {created:true,id:cal.id};
+ }finally{lock.releaseLock()}
+}
 function calendarBoundary_(v){
  if(typeof v?.dateTime==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(v.dateTime)){
   const t=Date.parse(v.dateTime);if(Number.isFinite(t))return new Date(t).toISOString();
@@ -90,7 +140,8 @@ function calendarBoundary_(v){
 }
 function busy_(c,slots){
  if(!slots.length)return [];
- // app-created does not authorize Freebusy. Read only the dedicated calendar.
+ // Read event details only in the dedicated app-created calendar.
+ validateAvailabilityPolicy_(c);
  if(c.calendarAccess!=='app-created'||!validAppCalendarId_(c.calendarId)||c.calendarId===c.primaryCalendarId||c.conflictCalendarIds?.length!==1||c.conflictCalendarIds[0]!==c.calendarId)throw Error('Agenda dedicada não confirmada.');
  const cal=Calendar.Calendars.get(c.calendarId);if(cal?.id!==c.calendarId||cal.timeZone!=='America/Maceio')throw Error('Agenda ou fuso horário não confirmado.');
  const opt={timeMin:slots[0].start,timeMax:slots[slots.length-1].end,timeZone:'America/Maceio',singleEvents:true,showDeleted:false,maxResults:250,fields:'nextPageToken,items(status,transparency,start,end)'};
@@ -106,7 +157,7 @@ function busy_(c,slots){
   }
   pageToken=r.nextPageToken;
  }while(pageToken);
- return out;
+ return [...out,...externalBusy_(c,slots)];
 }
 function mine_(c,who){
  const out=[];let pageToken;

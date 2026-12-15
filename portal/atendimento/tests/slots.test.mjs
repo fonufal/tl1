@@ -31,9 +31,10 @@ test('agenda dedicada rejeita configuração externa, principal, fuso inválido 
  assert.throws(()=>adapter([{items:[{start:{date:'2027-02-30'},end:{date:'2027-03-05'}}]}]).busy(calendarConfig,slots()));
  assert.throws(()=>adapter([{items:[{start:{dateTime:'2027-03-01T17:00:00'},end:{dateTime:'2027-03-01T18:00:00'}}]}]).busy(calendarConfig,slots()));
 });
-test('manifesto exclui escopos amplos de Calendar e Freebusy',()=>{
+test('manifesto permite somente agenda criada e disponibilidade, sem acesso anônimo',()=>{
  const m=JSON.parse(fs.readFileSync(new URL('../appsscript.json',import.meta.url),'utf8'));
- assert.deepEqual(m.oauthScopes.filter(x=>x.includes('/auth/calendar')),['https://www.googleapis.com/auth/calendar.app.created']);
+ assert.deepEqual(m.oauthScopes.filter(x=>x.includes('/auth/calendar')),['https://www.googleapis.com/auth/calendar.app.created','https://www.googleapis.com/auth/calendar.events.freebusy']);
+ assert.deepEqual(m.webapp,{access:'ANYONE',executeAs:'USER_DEPLOYING'});
 });
 test('validação de URL aceita somente as duas rotas de implantação autorizadas',()=>{
  const src=fs.readFileSync(new URL('../../acesso/acesso.js',import.meta.url),'utf8');
@@ -88,4 +89,32 @@ test('Atendimento: releitura inconsistente não produz recibo confirmado nem not
  const f=bookingFixture();f.corrupt();
  assert.throws(()=>f.m.reserve('a',f.start,'virtual','a'.repeat(32)),/Reserva não confirmada/);
  assert.deepEqual(f.counts(),{inserts:1,removed:0,mails:0});
+});
+
+
+test('disponibilidade externa usa somente IDs selecionados e intervalos livres/ocupados',()=>{
+ const primary='owner@example.test',secondary='shared@group.calendar.google.com',s=slots();
+ const c={...calendarConfig,pilot:false,primaryCalendarId:primary,externalConflictsPolicy:'freebusy-confirmed',availabilityCalendarIds:[primary,secondary]};
+ const calls=[],calendar={Calendars:{get:id=>{assert.equal(id,dedicated);return {id,timeZone:'America/Maceio'}}},Events:{list:(id)=>{assert.equal(id,dedicated);return {items:[]}}},Freebusy:{query:q=>{calls.push(q);return {calendars:{[primary]:{busy:[s[0]]},[secondary]:{busy:[s[2]]}}}}}};
+ const run=new Function('Calendar',code+'\nreturn busy_;')(calendar),b=run(c,s);
+ assert.equal(b.length,2);assert.deepEqual(calls[0].items,[{id:primary},{id:secondary}]);
+ assert.ok(!ctx.slotAvailable(s[0],b)&&ctx.slotAvailable(s[1],b)&&!ctx.slotAvailable(s[2],b));
+ assert.deepEqual(b.map(x=>Object.keys(x).sort()),[['end','start'],['end','start']]);
+ for(const bad of [{availabilityCalendarIds:[secondary]},{availabilityCalendarIds:[primary,dedicated]},{availabilityCalendarIds:[primary,primary]},{availabilityCalendarIds:[primary,'group']},{pilot:true}]){
+  assert.throws(()=>run({...c,...bad},s));
+ }
+});
+test('erro, grupo expandido, intervalo inválido ou agenda ausente bloqueia disponibilidade',()=>{
+ const id='owner@example.test',c={...calendarConfig,pilot:false,primaryCalendarId:id,externalConflictsPolicy:'freebusy-confirmed',availabilityCalendarIds:[id]};
+ for(const response of [{calendars:{}},{calendars:{[id]:{busy:[],errors:[{reason:'forbidden'}]}}},{calendars:{[id]:{busy:[{start:'invalid',end:'invalid'}]}}},{calendars:{[id]:{busy:[]}},groups:{[id]:{calendars:[id]}}}]){
+  const f=new Function('Calendar',code+'\nreturn externalBusy_;')({Freebusy:{query:()=>response}});
+  assert.throws(()=>f(c,slots()));
+ }
+});
+test('produção cria agenda própria desativada e não reutiliza calendário do piloto',()=>{
+ const map=new Map([['TL1_BOOKING_CONFIG',JSON.stringify({enabled:false,pilot:false,primaryCalendarId:'owner@example.test',ownerEmail:'owner@example.test',term:'2027.1'})]]);
+ const props={getProperty:k=>map.get(k),setProperty:(k,v)=>map.set(k,v),deleteProperty:k=>map.delete(k)};
+ let inserts=0;const f=new Function('PropertiesService','LockService','Calendar',code+'\nreturn provisionProductionCalendar_;')({getScriptProperties:()=>props},{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},{Calendars:{insert:o=>{assert.equal(o.summary,'Atendimento TL1');inserts++;return {id:dedicated}},get:id=>({id})}});
+ assert.deepEqual(f(),{created:true,id:dedicated});assert.deepEqual(f(),{created:false,id:dedicated});assert.equal(inserts,1);
+ map.delete('TL1_BOOKING_APP_CALENDAR_MODE');assert.throws(f);assert.equal(inserts,1);
 });

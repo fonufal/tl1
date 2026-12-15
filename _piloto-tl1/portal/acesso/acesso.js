@@ -1,6 +1,6 @@
-import {context,login,logout,inspectRoster,addRoster,listRoster,manageRoster,publishedNotices,publishNotice,watchAuth} from '../live/firebase.js';
+import {auth,context,login,logout,inspectRoster,addRoster,listRoster,manageRoster,publishedNotices,publishNotice,watchAuth} from '../live/firebase.js';
 const $=id=>document.getElementById(id);
-const pages=['home','curso','apresentacoes','frequencia','questao','voz','apoio','avisos','admin'];
+const pages=['home','curso','apresentacoes','frequencia','questao','voz','apoio','atendimento','avisos','admin'];
 const modules={
  apresentacoes:{flag:'presentationsEnabled',scope:'presentations',route:'../apresentacoes/live.html',label:'Apresentações'},
  frequencia:{flag:'attendanceCandidate',scope:'attendance',route:'../frequencia/candidata.html',label:'Frequência'},
@@ -35,7 +35,7 @@ async function renderCourseRoute(page){
   if(op===courseRouteEpoch&&current===profile)(page==='curso'?lessons:panel).append(create('p','Não foi possível abrir o registro das aulas.'));
  }
 }
-function renderRoute(focus=false){
+function renderRoute(focus=false){refreshBooking();
  if(!current)return;
  const requested=location.hash.slice(1);
  const page=pages.includes(requested)&&(requested!=='admin'||current.admin)?requested:'home';
@@ -284,3 +284,7 @@ function rosterPanel(){
  show.addEventListener('click',refresh);
 }
 rosterPanel();
+
+function refreshBooking(){const b=$('booking-open'),s=$('booking-status');if(!b||!s)return;const cfg=current?.config,url=cfg?.bookingUrl;const ok=current?.isStudent===true&&cfg?.bookingEnabled===true&&typeof url==='string'&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url);b.disabled=!ok;s.textContent=ok?'Selecione o formato e um horário livre. O acesso usa sua sessão atual.':'Agendamento ainda não disponível para esta conta ou oferta.'}
+$('booking-open')?.addEventListener('click',async()=>{const b=$('booking-open');b.disabled=true;try{const fresh=await context();const url=fresh.config?.bookingUrl;if(!fresh.isStudent||fresh.config.bookingEnabled!==true||typeof url!=='string'||!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)||!auth.currentUser)throw Error('Agendamento não autorizado.');const token=await auth.currentUser.getIdToken(true);const form=document.createElement('form');form.method='POST';form.action=url;const x=document.createElement('input');x.type='hidden';x.name='token';x.value=token;form.append(x);document.body.append(form);form.submit();form.remove();}catch(_){$('booking-status').textContent='Não foi possível confirmar a sessão. Volte ao início e tente novamente.';refreshBooking()}});
+window.addEventListener('hashchange',refreshBooking);watchAuth(()=>setTimeout(refreshBooking,1000));

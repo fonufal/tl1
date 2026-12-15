@@ -8,7 +8,7 @@ function aclPath_(c,id){if(!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Inval
 function aclJobPath_(c,id){return ['portalV2Offers',c.term,'fileAclJobs',key_(id)]}
 function aclSave_(c,owner,path,row){
  const clean={...row};delete clean.id;delete clean.updatedAt;
- const r=commit_(c,owner,[write_(c,path,clean,'updatedAt')]);if(!r.commitTime)throw Error('Journal not confirmed');
+ const w=write_(c,path,clean,'updatedAt');if(clean.publicationVerifiedAt)w.update.fields.publicationVerifiedAt={timestampValue:clean.publicationVerifiedAt};const r=commit_(c,owner,[w]);if(!r.commitTime)throw Error('Journal not confirmed');
 }
 function aclEmail_(v){const s=String(v||'').trim().toLowerCase();if(!/^[^@/ ]+@[^@/ ]+\.[^@/ ]+$/.test(s))throw Error('Invalid email');return s}
 function pilotReader_(c,email){return !c.pilot||email===c.ownerEmail.toLowerCase()||c.testEmails.map(x=>x.toLowerCase()).includes(email)}
@@ -106,15 +106,15 @@ function aclLease_(email,kind,expiresAt){return {email:aclEmail_(email),kind,exp
 function aclWeek_(now){return new Date(now+7*86400000).toISOString()}
 function aclPortalActive_(c,owner){
  const p=get_(c,owner,['portalV2Config','current']);
- return p?.enabled===true&&p.activeTerm===c.term&&Boolean(p.pilotOnly)===c.pilot&&(!c.pilot||Date.parse(p.pilotUntil)>Date.now())?p:null;
+ return p?.enabled===true&&p.activeTerm===c.term&&Boolean(p.pilotOnly)===c.pilot&&Array.isArray(p.classIds)&&c.classIds.every(x=>p.classIds.includes(x))&&(!c.pilot||Date.parse(p.pilotUntil)>Date.now())?p:null;
 }
 function aclCourseReaders_(c,owner,classes,strict=true){
- const result=new Set();
+ const result=new Set(),index=new Map(list_(c,owner,['portalV2Offers',c.term,'emailAssignments']).map(x=>[x.id,x]));
  for(const cls of classes){
   const cl=get_(c,owner,['portalV2Classes',cls]);if(cl?.term!==c.term||(cl.status??'active')!=='active')continue;
   for(const en of list_(c,owner,['portalV2Classes',cls,'eligibleEmails']))if(en.active===true){
    const email=aclEmail_(en.id);
-   if(!currentMember_(c,owner,cls,email,null)){if(strict)throw Error('Vínculo inconsistente');continue}
+   if(!pilotReader_(c,email)||index.get(email)?.active!==true||index.get(email)?.classId!==cls){if(strict)throw Error('Vínculo inconsistente');continue}
    if(email!==c.ownerEmail.toLowerCase())result.add(email);
   }
  }

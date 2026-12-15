@@ -111,7 +111,7 @@ export async function extendPeerDeadline(c,a,date){
   const [s,act]=await Promise.all([tx.get(state(c,a)),tx.get(ref(c,a))]);
   if(auth.currentUser?.uid!==p.uid||!['prepared','open','closed'].includes(s.data()?.phase)||end<=Date.now()||end<=act.data()?.peerDeadline?.toMillis())throw Error('Escolha um prazo posterior ao vigente.');
   tx.update(ref(c,a),{peerDeadline:Timestamp.fromMillis(end),updatedAt:serverTimestamp()});
-  if(s.data().phase==='closed')tx.update(state(c,a),{phase:'prepared',generation:s.data().generation+1,reopenedAt:serverTimestamp()});
+  if(['open','closed'].includes(s.data().phase))tx.update(state(c,a),{phase:'prepared',generation:s.data().generation+1,reopenedAt:serverTimestamp()});
  });
 }
 

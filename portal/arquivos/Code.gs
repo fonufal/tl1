@@ -173,11 +173,12 @@ function publishCourse(token,raw){
    const owner=aclToken_(c),binding={kind:'slides',lessonId:v.lessonId,classes:indices.map(i=>ids[i]).sort()};
    const journal=aclRecord_(c,owner,draft.pdfId,binding);journal.intentUntil=new Date(Date.now()+3600000).toISOString();aclPersist_(c,owner,journal);
    const desired=[...readers].sort().map(e=>aclLease_(e,'slides',aclWeek_(Date.now())));
-   for(const e of desired){const index=assignmentPaths.findIndex(x=>x.at(-1)===e.email);if(index<0||!currentMember_(c,owner,enrollmentPaths[index][1],e.email,null))throw Error('Vínculo alterado');}
+   const activeReaders=aclCourseReaders_(c,owner,binding.classes);
+   if(aclStable_(activeReaders)!==aclStable_([...readers].sort()))throw Error('Vínculo alterado');
    const result=aclReconcile_(c,owner,journal,desired,[c.ownerEmail.toLowerCase()],{maxChanges:20});
    if(!result.done)return {confirmed:false,more:true,message:'Preparando permissões dos slides. Retomando o mesmo arquivo…'};
    if(!exactReaders(perms_(draft.pdfId),c.ownerEmail,[...readers]))throw Error('ACL incompleta');
-   journal.publication={lessonId:v.lessonId,scope:v.scope,draftRevision:v.revision,rosterRevisions:Object.fromEntries(classRevisions.map(x=>[x.id,x.revision]))};aclPersist_(c,owner,journal);
+   journal.publication={lessonId:v.lessonId,scope:v.scope,draftRevision:v.revision,rosterRevisions:Object.fromEntries(classRevisions.map(x=>[x.id,x.revision]))};journal.publicationVerifiedAt=new Date().toISOString();aclPersist_(c,owner,journal);
    const tx=request_(base_(c)+':beginTransaction',token,{options:{readWrite:{}}},'post').transaction;
    let committed=false;
    try{
@@ -234,23 +235,24 @@ function peerAccessPlan_(c,token,cls,act){
   list_(c,token,[...root,'peerAssignments']),list_(c,token,[...root,'submissions']),list_(c,token,[...root,'reservations']),list_(c,token,[...root,'claims']),list_(c,token,['portalV2Classes',cls,'eligibleEmails'])
  ];
  const roster=new Map(enrollment.filter(x=>x.active===true&&x.uid).map(x=>[x.uid,x.id.toLowerCase()]));
+ const reopened=!!s.openedAt,previousMembers=reopened?new Map(list_(c,token,['portalV2Classes',cls,'members']).map(x=>[x.id,x.email])):new Map();
  const index=new Map(list_(c,token,['portalV2Offers',c.term,'emailAssignments']).map(x=>[x.id,x]));
  const ownerByTopic=new Map(),readers=new Map(),submissionMap=new Map(submissions.map(x=>[x.id,x]));
  const expected=submissions.filter(x=>roster.has(x.submittedBy)&&reservations.some(r=>r.id===x.id&&r.owner===x.submittedBy&&r.status==='active')&&claims.some(r=>r.id===x.submittedBy&&r.topicId===x.id));
- if(assignments.length!==s.participants||assignments.length!==expected.length||assignments.length<=s.required)throw Error('Participants changed');
+ if(assignments.length!==s.participants||(!reopened&&assignments.length!==expected.length)||assignments.length<=s.required)throw Error('Participants changed');
  for(const row of assignments){
   const sub=submissionMap.get(row.ownTopic);
-  if(!roster.has(row.id)||!sub||sub.submittedBy!==row.id||ownerByTopic.has(row.ownTopic)||!expected.some(x=>x.id===row.ownTopic)||!Array.isArray(row.targets)||row.targets.length!==s.required||new Set(row.targets).size!==s.required||row.targets.includes(row.ownTopic))throw Error('Invalid allocation');
-  if(c.pilot&&!c.testEmails.map(x=>x.toLowerCase()).includes(roster.get(row.id)))throw Error('Pilot isolation');
+  if((!roster.has(row.id)&&!(reopened&&previousMembers.has(row.id)))||!sub||sub.submittedBy!==row.id||ownerByTopic.has(row.ownTopic)||(!reopened&&!expected.some(x=>x.id===row.ownTopic))||!Array.isArray(row.targets)||row.targets.length!==s.required||new Set(row.targets).size!==s.required||row.targets.includes(row.ownTopic))throw Error('Invalid allocation');
+  if(c.pilot&&!c.testEmails.map(x=>x.toLowerCase()).includes(roster.get(row.id)||previousMembers.get(row.id)))throw Error('Pilot isolation');
   const assignment=index.get(roster.get(row.id));
-  if(assignment?.active!==true||assignment.classId!==cls)throw Error('Enrollment changed');
+  if(roster.has(row.id)&&(assignment?.active!==true||assignment.classId!==cls))throw Error('Enrollment changed');
   ownerByTopic.set(row.ownTopic,row.id);readers.set(row.ownTopic,[]);
  }
- for(const row of assignments)for(const t of row.targets){if(!readers.has(t))throw Error('Invalid allocation');readers.get(t).push({email:roster.get(row.id),uid:row.id})}
- if([...readers.values()].some(x=>x.length!==s.required))throw Error('Unbalanced allocation');
+ for(const row of assignments)for(const t of row.targets){if(!readers.has(t))throw Error('Invalid allocation');if(roster.has(row.id))readers.get(t).push({email:roster.get(row.id),uid:row.id})}
+ if(!reopened&&[...readers.values()].some(x=>x.length!==s.required))throw Error('Unbalanced allocation');
  const rosterRevision=get_(c,token,['portalV2Classes',cls])?.rosterRevision??0;
  if(rosterRevision!==(initialClass?.rosterRevision??0))throw Error('Roster changed');
- return {root,a,s,rosterRevision,items:[...ownerByTopic].map(([t,u])=>({topic:t,uid:u,owner:roster.get(u),link:submissionMap.get(t).link,reviewers:readers.get(t).sort((a,b)=>a.uid.localeCompare(b.uid))})).sort((a,b)=>a.topic.localeCompare(b.topic))};
+ return {root,a,s,rosterRevision,items:[...ownerByTopic].map(([t,u])=>({topic:t,uid:u,owner:roster.get(u)||previousMembers.get(u),activeAuthor:roster.has(u),link:submissionMap.get(t).link,reviewers:(roster.has(u)?readers.get(t):[]).sort((a,b)=>a.uid.localeCompare(b.uid))})).sort((a,b)=>a.topic.localeCompare(b.topic))};
 }
 function preparePeerAccess(token,cls,act,confirmExternal){
  try{
@@ -261,8 +263,8 @@ function preparePeerAccess(token,cls,act,confirmExternal){
    const plan=peerAccessPlan_(c,token,cls,act),monitors=currentMonitors_(c,owner,cls,act);
    const signature=key_(JSON.stringify({items:plan.items,deadline:plan.a.peerDeadline,revision:plan.rosterRevision,generation:plan.s.generation,prepared:plan.s.preparedAt,monitors}));
    const jobPath=aclJobPath_(c,'peer|'+cls+'|'+act),prior=get_(c,owner,jobPath);
-   if(prior?.signature!==signature&&prior?.status==='running')throw Error('A distribuição ou os vínculos mudaram. Reconciliar antes de retomar.');
-   const job=prior?.signature===signature&&Date.parse(prior.intentUntil)>Date.now()?prior:{signature,cursor:0,status:'running',cls,act};
+   // Reprocess a changed plan from the beginning, without altering assignments or scores.
+   const job=prior?.signature===signature&&Date.parse(prior.intentUntil)>Date.now()?prior:{signature,cursor:0,verifiedCursor:0,status:'running',cls,act};
    job.intentUntil=new Date(Date.now()+3600000).toISOString();job.status='running';aclSave_(c,owner,jobPath,job);
    const seen=new Set();
    for(const item of plan.items){const id=peerFileId_(item.link);
@@ -280,13 +282,22 @@ function preparePeerAccess(token,cls,act,confirmExternal){
      const row=aclRecord_(c,owner,id,{kind:'delivery',cls,act,topic:item.topic,uid:item.uid,author:item.owner});
      row.peerReaders=item.reviewers;row.intentUntil=new Date(Date.now()+3600000).toISOString();aclPersist_(c,owner,row);
      const desired=[...item.reviewers.map(x=>aclLease_(x.email,'peer',plan.a.peerDeadline)),...monitors.map(x=>aclLease_(x.email,'monitor',aclWeek_(Date.now())))];
-     if(!item.reviewers.every(x=>currentMember_(c,owner,cls,x.email,x.uid))||!currentMember_(c,owner,cls,item.owner,item.uid))throw Error('Vínculo mudou');
+     if(!item.reviewers.every(x=>currentMember_(c,owner,cls,x.email,x.uid))||(item.activeAuthor&&!currentMember_(c,owner,cls,item.owner,item.uid)))throw Error('Vínculo mudou');
      const result=aclReconcile_(c,owner,row,[...new Map(desired.filter(x=>![teacher,item.owner].includes(x.email)).map(x=>[x.email,x])).values()],[teacher,item.owner],{maxChanges:20});
      if(!result.done){aclSave_(c,owner,jobPath,job);return {confirmed:false,more:true,message:'Preparando permissões. Retomando o mesmo arquivo…'}}
     }
     job.cursor=i+1;aclSave_(c,owner,jobPath,job);
    }
-   if(job.cursor<plan.items.length)return {confirmed:false,more:true,message:job.cursor+' / '+plan.items.length+' trabalhos conferidos.'};
+   if(job.cursor<plan.items.length)return {confirmed:false,more:true,message:job.cursor+' / '+plan.items.length+' trabalhos preparados.'};
+   const verifyStart=job.verifiedCursor||0,verifyEnd=Math.min(verifyStart+4,plan.items.length);
+   for(let i=verifyStart;i<verifyEnd;i++){
+    const item=plan.items[i],id=peerFileId_(item.link);if(id){
+     const row=get_(c,owner,aclPath_(c,id)),actual=perms_(id);
+     if(!row||item.reviewers.some(x=>{const rec=row.grants[key_(x.email)];return !rec||rec.state!=='managed'||!aclSameLease_(aclPermission_(actual,x.email),rec)||Date.parse(rec.expiresAt)<Date.parse(plan.a.peerDeadline)}))throw Error('Acesso temporário não confirmado');
+    }
+    job.verifiedCursor=i+1;aclSave_(c,owner,jobPath,job);
+   }
+   if(job.verifiedCursor<plan.items.length)return {confirmed:false,more:true,message:job.verifiedCursor+' / '+plan.items.length+' trabalhos com acesso reconfirmado.'};
    const check=peerAccessPlan_(c,token,cls,act);
    if(key_(JSON.stringify({items:check.items,deadline:check.a.peerDeadline,revision:check.rosterRevision,generation:check.s.generation,prepared:check.s.preparedAt,monitors:currentMonitors_(c,owner,cls,act)}))!==signature)throw Error('Distribution changed');
    const receiptPath=[...plan.root,'peerAccessReceipts','current'];

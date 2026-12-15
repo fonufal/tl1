@@ -973,7 +973,7 @@ service cloud.firestore {
           && getAfter(pReservation(c, a, resource.data.topicId)).data.lastInvite == i;
       }
       match /submissions/{t} {
-        allow get: if presentationsEnabled() && (pOwnTopic(c, a, t) || portalAdmin() || pStaff(c, a) || peerCanRead(c,a,t));
+        allow get: if presentationsEnabled() && (portalAdmin() || pOwnTopic(c, a, t) || peerCanRead(c,a,t) || pStaff(c, a));
         allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a));
         function pValidDeliveryReference() {
           let act = get(pActivity(c, a)).data;
@@ -1026,7 +1026,7 @@ service cloud.firestore {
             && request.time >= get(pActivity(c,a)).data.peerDeadline
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','closedAt'])
             && request.resource.data.closedAt == request.time)
-          || (resource.data.phase == 'closed' && request.resource.data.phase=='prepared' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','reopenedAt','generation']) && request.resource.data.generation==resource.data.generation+1 && request.resource.data.reopenedAt==request.time && getAfter(pActivity(c,a)).data.peerDeadline>get(pActivity(c,a)).data.peerDeadline && getAfter(pActivity(c,a)).data.peerDeadline>request.time)
+          || (resource.data.phase in ['open','closed'] && request.resource.data.phase=='prepared' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','reopenedAt','generation']) && request.resource.data.generation==resource.data.generation+1 && request.resource.data.reopenedAt==request.time && getAfter(pActivity(c,a)).data.peerDeadline>get(pActivity(c,a)).data.peerDeadline && getAfter(pActivity(c,a)).data.peerDeadline>request.time)
           || (resource.data.phase == 'closed' && request.resource.data.phase in ['closed','released']
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','releasedAt','releasedCount'])
             && request.resource.data.releasedAt == request.time
@@ -1192,7 +1192,7 @@ service cloud.firestore {
         && receipt.publication.lessonId==d.lessonId && receipt.publication.scope==d.sourceScope
         && receipt.publication.draftRevision==d.draftRevision
         && receipt.publication.rosterRevisions[classId]==courseClass(classId).get('rosterRevision',0)
-        && receipt.updatedAt is timestamp && request.time < receipt.updatedAt + duration.value(10,'m');
+        && receipt.publicationVerifiedAt is timestamp && request.time < receipt.publicationVerifiedAt + duration.value(10,'m');
     }
     function coursePublication(classId, lessonId) {
       let d = request.resource.data;

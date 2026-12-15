@@ -119,6 +119,7 @@ for(const [label,path,loader,property] of pilotServices){
  const load=new Function('PropertiesService','validKey','bookingSlots',source+'\nreturn '+loader+'();');
  const read=overrides=>load({getScriptProperties:()=>({getProperty:key=>{
    if(label==='Atendimento'&&key==='TL1_BOOKING_APP_CALENDAR_ID')return pilotFixture.calendarId;
+   if(label==='Atendimento'&&key==='TL1_BOOKING_APP_CALENDAR_MODE')return overrides.pilot===false?'production':null;
    assert.equal(key,property);return JSON.stringify({...pilotFixture,...overrides});
  }})},x=>typeof x==='string'&&/^[A-Za-z0-9_-]+$/.test(x),()=>[]);
  test(label+': piloto aceita dois ou três estudantes distintos e normaliza lista',()=>{
@@ -133,7 +134,7 @@ for(const [label,path,loader,property] of pilotServices){
    for(const classIds of [[],['piloto-20261215-a'],['piloto-20261215-a','piloto-20261215-a'],['piloto-20261215-a','turma-real'],['piloto-20261215-a','piloto-20261216-b']])assert.throws(()=>read({classIds}));
    assert.throws(()=>read({term:'2026.2'}));
  });
- test(label+': produção desabilitada e configuração anterior de produção preservadas',()=>{
+ test(label+': produção desabilitada e configuração válida de produção preservadas',()=>{
    assert.throws(()=>read({enabled:false}));
    assert.equal(read({pilot:false,term:'2026.2',classIds:['turma-real'],testEmails:undefined}).pilot,false);
  });
@@ -301,4 +302,14 @@ test('Entrada: troca de sessão durante confirmação impede acesso ao contexto 
  const x=contextStageFixture(),stages=[];
  await assert.rejects(()=>x.f({onStage:stage=>{stages.push(stage);if(stage==='binding')x.auth.currentUser={uid:'other'}}}),/sessão mudou/);
  assert.ok(!stages.includes('ready'));assert.equal(x.writes(),0);
+});
+
+test('Atendimento: configuração de produção exige marcador de agenda de produção e política de disponibilidade explícita',()=>{
+ const source=readFileSync(new URL('../../portal/atendimento/Code.gs',import.meta.url),'utf8');
+ const load=new Function('PropertiesService','bookingSlots',source+'\nreturn cfg_();');
+ const run=(mode,overrides={})=>load({getScriptProperties:()=>({getProperty:k=>k==='TL1_BOOKING_APP_CALENDAR_ID'?pilotFixture.calendarId:k==='TL1_BOOKING_APP_CALENDAR_MODE'?mode:JSON.stringify({...pilotFixture,pilot:false,term:'2027.1',primaryCalendarId:'owner@example.test',availabilityCalendarIds:['owner@example.test'],externalConflictsPolicy:'freebusy-confirmed',...overrides})})},()=>[]);
+ assert.equal(run('production').pilot,false);
+ assert.throws(()=>run(null));assert.throws(()=>run('pilot'));
+ assert.throws(()=>run('production',{availabilityCalendarIds:[]}));
+ assert.throws(()=>run('production',{availabilityCalendarIds:['other@example.test']}));
 });

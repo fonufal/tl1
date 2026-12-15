@@ -430,13 +430,17 @@ service cloud.firestore {
         && c.get('classIds', []) is list && classId in c.classIds
         && classId.matches('^piloto-[a-z0-9-]+$'));
     }
+    function portalActiveClass(config,c,classId) {
+      let term = config.get('activeTerm','');
+      return portalConfigEnabled(config) && portalScopeAllows(config,classId)
+        && classId in config.get('classIds',[]) && term is string && term != ''
+        && c.term == term && c.get('status','active') == 'active';
+    }
     function portalAssignedTo(classId) {
       let config = portalConfigData();
       let c = portalClassRecord(classId);
-      let term = config.get('activeTerm', '');
-      return portalConfigEnabled(config) && portalScopeAllows(config, classId) && term is string && term != ''
-        && c.term == term && c.get('status', 'active') == 'active'
-        && portalAssignmentMatches(term, classId);
+      return portalActiveClass(config,c,classId)
+        && portalAssignmentMatches(config.activeTerm,classId);
     }
     function portalAssignmentMatches(term, classId) {
       let assigned = get(portalOfferAssignment(term, portalEmail()));
@@ -470,17 +474,19 @@ service cloud.firestore {
     function portalStaff(classId) {
       return get(/databases/$(database)/documents/portalV2Classes/$(classId)/roles/$(request.auth.uid)).data;
     }
+    function portalStaffActive(classId,role,scope) {
+      let grant = portalStaff(classId);
+      return grant.active == true && grant.email == portalEmail()
+        && grant.role == role && (role == 'projector' || scope in grant.scopes)
+        && portalActiveClass(portalConfigData(),portalClassRecord(classId),classId);
+    }
     function portalMonitor(classId, scope) {
       return googleUser() && request.auth.token.email is string
-        && portalScopeAllows(portalConfigData(), classId)
-        && portalStaff(classId).active == true && portalStaff(classId).email == portalEmail()
-        && portalStaff(classId).role == 'monitor' && scope in portalStaff(classId).scopes;
+        && portalStaffActive(classId,'monitor',scope);
     }
     function portalProjector(classId) {
       return googleUser() && request.auth.token.email is string
-        && portalScopeAllows(portalConfigData(), classId)
-        && portalStaff(classId).active == true && portalStaff(classId).email == portalEmail()
-        && portalStaff(classId).role == 'projector';
+        && portalStaffActive(classId,'projector','');
     }
     function portalHistorical(classId) {
       return googleUser() && request.auth.token.email is string

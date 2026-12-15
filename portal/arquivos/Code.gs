@@ -298,7 +298,7 @@ function peerAccessPlan_(c,token,cls,act){
  if(!reopened&&[...readers.values()].some(x=>x.length!==s.required))throw Error('Unbalanced allocation');
  const rosterRevision=get_(c,token,['portalV2Classes',cls])?.rosterRevision??0;
  if(rosterRevision!==(initialClass?.rosterRevision??0))throw Error('Roster changed');
- return {root,a,s,rosterRevision,items:[...ownerByTopic].map(([t,u])=>({topic:t,uid:u,owner:roster.get(u)||previousMembers.get(u),activeAuthor:roster.has(u),link:submissionMap.get(t).link,reviewers:(roster.has(u)?readers.get(t):[]).sort((a,b)=>a.uid.localeCompare(b.uid))})).sort((a,b)=>a.topic.localeCompare(b.topic))};
+ return {root,a,s,rosterRevision,items:[...ownerByTopic].map(([t,u])=>({topic:t,uid:u,owner:roster.get(u)||previousMembers.get(u),activeAuthor:roster.has(u),link:submissionMap.get(t).link,destination:submissionMap.get(t).destination,format:submissionMap.get(t).format,reviewers:(roster.has(u)?readers.get(t):[]).sort((a,b)=>a.uid.localeCompare(b.uid))})).sort((a,b)=>a.topic.localeCompare(b.topic))};
 }
 function preparePeerAccess(token,cls,act,confirmExternal){
  try{
@@ -315,6 +315,7 @@ function preparePeerAccess(token,cls,act,confirmExternal){
    const seen=new Set();
    for(const item of plan.items){const id=peerFileId_(item.link);
     if(!/^https:\/\/[A-Za-z0-9.-]+\.[A-Za-z0-9-]+\/[^ ]*$/.test(item.link)||!id&&/^https:\/\/(?:(?:drive|docs)\.google\.com|sigaa\.sig\.ufal\.br|sigaa\.ufal\.br)\//.test(item.link)||id&&seen.has(id))throw Error('Link inválido ou repetido');
+    if(id&&(item.destination!=='drive'||item.format!=='pdf')||!id&&(item.destination!=='external'||item.format!=='link'))throw Error('Formato incompatível com visualização privada');
     if(id)seen.add(id);
    }
    const end=Math.min(job.cursor+4,plan.items.length);

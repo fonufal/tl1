@@ -839,7 +839,7 @@ service cloud.firestore {
     function peerDeliveryOn() { return presentationsEnabled() && portalConfigData().get('peerDeliveryEnabled',false) == true; }
     function peerState(c,a) { return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerState/current; }
     function peerAssignment(c,a,u) { return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerAssignments/$(u); }
-    function peerCanRead(c,a,t) { return peerDeliveryOn() && portalMember(c) && get(peerState(c,a)).data.phase == 'open' && t in get(peerAssignment(c,a,request.auth.uid)).data.targets; }
+    function peerCanRead(c,a,t) { return peerDeliveryOn() && portalMember(c) && get(peerState(c,a)).data.phase == 'open' && request.time < get(pActivity(c,a)).data.peerDeadline && t in get(peerAssignment(c,a,request.auth.uid)).data.targets; }
     function pCommonDelivery(c,a) { let x=get(pActivity(c,a)).data; return peerDeliveryOn() && x.get('commonDelivery',false)==true && x.kind=='delivery' && x.mode=='individual' && request.time<x.deadline; }
     function pScore(n) { return n is number && n >= 0 && n <= 10; }
     function pStudentActivity(c, a) {

@@ -1,6 +1,6 @@
 import {auth,db,context} from '../live/firebase.js';
 import {doc,collection,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,writeBatch} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import {allocatePeers,peerProgress,peerResults} from './peer-core.mjs';
+import {allocatePeers,peerProgress,peerResults,pendingPeerReviews} from './peer-core.mjs';
 import {validGrade,validId} from './presentation-core.mjs';
 import {deliveryRows} from './presentation-firebase.js';
 const path=(c,a,...p)=>{if(!validId(c)||!validId(a))throw Error('Identificador inválido.');return ['portalV2Classes',c,'presentationActivities',a,...p]};
@@ -34,14 +34,19 @@ export async function preparePeers(c,a){
 }
 export async function peerState(c,a){await gate(c);return read(state(c,a))}
 export async function ownPeers(c,a){
- const p=await gate(c),s=await read(state(c,a));
- if(!s||!['open','closed','released'].includes(s.phase))return {state:s,assignment:null,items:[],progress:null};
+ const p=await gate(c),[s,activity]=await Promise.all([read(state(c,a)),read(ref(c,a))]);
+ if(!activity?.peerReviewCount)throw Error('Atividade sem avaliação por pares.');
+ const active=s?.phase==='open'&&Date.now()<activity.peerDeadline?.toMillis();
+ const claim=await read(ref(c,a,'claims',p.uid));
+ const delivered=!!(claim&&await read(ref(c,a,'submissions',claim.topicId)));
+ const empty={state:s,activity,delivered,active,assignment:null,items:[],progress:null};
+ if(!s||!['open','closed','released'].includes(s.phase))return empty;
  const assignment=await read(ref(c,a,'peerAssignments',p.uid));
- if(!assignment)return {state:s,assignment:null,items:[],progress:null};
+ if(!assignment)return empty;
  const scores=Object.fromEntries((await list(col(c,a,'peerScores',p.uid,'items'))).map(x=>[x.id,x]));
- const items=await Promise.all(assignment.targets.map(async t=>({id:t,submission:s.phase==='open'?await read(ref(c,a,'submissions',t)):null,score:scores[t]})));
+ const items=await Promise.all(assignment.targets.map(async t=>({id:t,submission:active?await read(ref(c,a,'submissions',t)):null,score:scores[t]})));
  if(auth.currentUser?.uid!==p.uid)throw Error('Sessão alterada.');
- return {state:s,assignment,items,progress:peerProgress(assignment,scores)};
+ return {state:s,activity,delivered,active,assignment,items,progress:peerProgress(assignment,scores)};
 }
 export async function scorePeer(c,a,t,grade,note=''){
  const p=await gate(c);
@@ -50,17 +55,27 @@ export async function scorePeer(c,a,t,grade,note=''){
  await runTransaction(db,async tx=>{
   if(auth.currentUser?.uid!==p.uid)throw Error('Sessão alterada.');
   const old=await tx.get(target);
-  if(old.exists())throw Error('Avaliação já registrada.');
+  if(old.exists()){if(old.data().grade===grade&&old.data().note===note.trim())return;throw Error('Avaliação já registrada.');}
   tx.set(target,{grade,note:note.trim(),submittedAt:serverTimestamp()});
  });
  const confirmed=await read(target);if(!confirmed||confirmed.grade!==grade)throw Error('Avaliação não confirmada.');
  return confirmed;
 }
 export async function peerOffice(c,a){
- await gate(c,true);const s=await read(state(c,a));if(!s)return {state:null,rows:[]};
- const [assignments,rows]=await Promise.all([list(col(c,a,'peerAssignments')),deliveryRows(c,a)]);
- const by=Object.fromEntries(await Promise.all(assignments.map(async x=>[x.id,Object.fromEntries((await list(col(c,a,'peerScores',x.id,'items'))).map(y=>[y.id,y]))])));
- return {state:s,rows:peerResults(assignments.map(x=>({...x,uid:x.id})),by,s.required).map(x=>({...x,name:rows.find(r=>r.reservation.id===x.topicId)?.participants[0]?.name||'Estudante',topic:rows.find(r=>r.reservation.id===x.topicId)?.reservation.topic||''}))};
+ const p=await gate(c,true),[s,activity,rows,en,members]=await Promise.all([read(state(c,a)),read(ref(c,a)),deliveryRows(c,a),list(collection(db,'portalV2Classes',c,'eligibleEmails')),list(collection(db,'portalV2Classes',c,'members'))]);
+ if(!activity?.peerReviewCount)throw Error('Atividade sem avaliação por pares.');
+ const roster=en.filter(x=>x.active===true),names=new Map(members.map(x=>[x.id,x.name]));
+ const namesByUid=new Map(roster.filter(x=>x.uid).map(x=>[x.uid,x.name||names.get(x.uid)||x.id]));
+ const deliveryByUid=new Map(rows.filter(r=>r.submission).map(r=>[r.reservation.owner,r]));
+ const assignments=s?(await list(col(c,a,'peerAssignments'))).map(x=>({...x,uid:x.id})):[];
+ const by=Object.fromEntries(await Promise.all(assignments.map(async x=>[x.uid,Object.fromEntries((await list(col(c,a,'peerScores',x.uid,'items'))).map(y=>[y.id,y]))])));
+ const completed=s?peerResults(assignments,by,s.required):[];
+ const registered=new Map(completed.map(x=>[x.uid,x]));
+ const histories=await Promise.all(completed.map(x=>read(doc(db,'portalV2Classes',c,'histories',x.uid,'presentations',a))));
+ const assigned=completed.map((x,i)=>({...x,delivered:true,assigned:true,released:!!histories[i],active:namesByUid.has(x.uid),name:namesByUid.get(x.uid)||names.get(x.uid)||'Estudante desvinculado',topic:deliveryByUid.get(x.uid)?.reservation.topic||''}));
+ const unassigned=roster.filter(x=>!registered.has(x.uid)).map(x=>({uid:x.uid||null,name:x.name||names.get(x.uid)||x.id,topic:deliveryByUid.get(x.uid)?.reservation.topic||'',delivered:!!deliveryByUid.get(x.uid),assigned:false,active:true,released:false,given:0,required:activity.peerReviewCount,received:0,expected:activity.peerReviewCount,mean:null,complete:false}));
+ if(auth.currentUser?.uid!==p.uid)throw Error('Sessão alterada.');
+ return {state:s,rows:[...assigned,...unassigned],pending:pendingPeerReviews(assignments,by).map(x=>({...x,reviewerName:namesByUid.get(x.reviewer)||names.get(x.reviewer)||'Estudante desvinculado',authorName:namesByUid.get(x.author)||names.get(x.author)||'Estudante desvinculado'}))};
 }
 export async function closePeers(c,a){
  const p=await gate(c,true);
@@ -71,7 +86,7 @@ export async function releasePeers(c,a){
  if(office.state?.phase!=='closed')throw Error('Encerre a fase de avaliação antes de liberar.');
  // No provisional mean with missing evaluations and no automatic zero/penalty.
  // A complete reviewer with insufficient received scores remains pending for teacher resolution.
- const eligible=office.rows.filter(r=>r.complete&&r.mean!==null);
+ const eligible=office.rows.filter(r=>r.assigned&&r.active&&r.complete&&r.mean!==null&&!r.released);
  if(!eligible.length)throw Error('Nenhum resultado completo. Trate pendências antes de liberar.');
  await runTransaction(db,async tx=>{
   const s=await tx.get(state(c,a));

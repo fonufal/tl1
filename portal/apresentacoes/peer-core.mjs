@@ -21,3 +21,17 @@ export function peerResults(assignments,scoresByReviewer,k){
   return {uid:a.uid,topicId:a.ownTopic,...progress,received:grades.length,expected:k,grades,reviews,mean:grades.length===k?Math.round(grades.reduce((x,y)=>x+y,0)/k*100)/100:null};
  });
 }
+
+// Private administrative view. Each missing edge identifies a reviewer and the
+// affected work. Do not invent replacement scores or silently alter the graph.
+export function pendingPeerReviews(assignments,scoresByReviewer){
+ const owners=new Map(assignments.map(a=>[a.ownTopic,a.uid]));
+ return assignments.flatMap(a=>a.targets.filter(t=>!validGrade(scoresByReviewer[a.uid]?.[t]?.grade)).map(t=>({reviewer:a.uid,topicId:t,author:owners.get(t)})));
+}
+export function peerResultStatus({delivered,assigned,given,required,received,released=false}){
+ if(!delivered)return 'Não entregou';
+ if(!assigned)return 'Entrega confirmada · distribuição pendente';
+ if(given!==required)return 'Avaliações obrigatórias pendentes';
+ if(received!==required)return 'Atividade cumprida · faltam avaliações recebidas';
+ return released?'Resultado liberado':'Atividade cumprida · resultado disponível';
+}

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {allocatePeers,peerProgress,peerResults} from '../apresentacoes/peer-core.mjs';
+import {allocatePeers,peerProgress,peerResults,pendingPeerReviews,peerResultStatus} from '../apresentacoes/peer-core.mjs';
 import {activityInput,externalDeliveryLink} from '../apresentacoes/presentation-core.mjs';
 const participants=n=>Array.from({length:n},(_,i)=>({uid:'u'+i,topicId:'t'+i}));
 test('grau de entrada e saída igual em todos os tamanhos testados',()=>{
@@ -21,3 +21,20 @@ test('média somente com todas as avaliações, sem identidade dos avaliadores',
 });
 test('atividade comum, três avaliações por padrão e prazo independente',()=>{const x={name:'Trabalho',instructions:'Critérios',kind:'delivery',mode:'individual',format:'both',seconds:180,ratingSeconds:30,peer:true,date:'2027-04-01',deadlineMillis:1,peerDeadlineMillis:2,topics:[]};const a=activityInput(x);assert.equal(a.peerReviewCount,3);assert.equal(a.commonDelivery,true);assert.throws(()=>activityInput({...x,peerReviewCount:0}));assert.throws(()=>activityInput({...x,peerDeadlineMillis:1}));assert.throws(()=>activityInput({...x,mode:'group'}))});
 test('links de arquivo e YouTube, sem esquemas perigosos',()=>{assert.equal(externalDeliveryLink('https://youtu.be/abcdefghijk?t=10'),'https://www.youtube.com/watch?v=abcdefghijk');assert.equal(externalDeliveryLink('https://example.org/file.pdf'),'https://example.org/file.pdf');assert.throws(()=>externalDeliveryLink('javascript:alert(1)'));assert.throws(()=>externalDeliveryLink('https://a:b@example.org/file'));assert.throws(()=>externalDeliveryLink('https://youtube.com/channel/abc'))});
+
+test('pendência identifica avaliador e autor, não cria nota',()=>{
+ const plan=allocatePeers(participants(4),3,()=>.99);
+ const scores=Object.fromEntries(plan.map(a=>[a.uid,Object.fromEntries(a.targets.map(t=>[t,{grade:8}]))]));
+ const t=plan[0].targets[0];delete scores[plan[0].uid][t];
+ assert.deepEqual(pendingPeerReviews(plan,scores),[{reviewer:plan[0].uid,topicId:t,author:plan.find(a=>a.ownTopic===t).uid}]);
+ assert.equal(peerResults(plan,scores,3).find(x=>x.topicId===t).mean,null);
+});
+test('estados de entrega, participação e liberação são distintos',()=>{
+ const base={delivered:true,assigned:true,given:3,required:3,received:3,released:false};
+ assert.equal(peerResultStatus({...base,delivered:false}),'Não entregou');
+ assert.equal(peerResultStatus({...base,assigned:false}),'Entrega confirmada · distribuição pendente');
+ assert.equal(peerResultStatus({...base,given:2}),'Avaliações obrigatórias pendentes');
+ assert.equal(peerResultStatus({...base,received:2}),'Atividade cumprida · faltam avaliações recebidas');
+ assert.equal(peerResultStatus(base),'Atividade cumprida · resultado disponível');
+ assert.equal(peerResultStatus({...base,released:true}),'Resultado liberado');
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {localEpoch,windowId,schedule,availability,administrative,totals,matrix} from './core.mjs';
+import {localEpoch,windowId,schedule,availability,administrative,totals,matrix,attendanceRoster,effectiveHistory} from './core.mjs';
 
 test('Maceió é UTC−03 neste calendário e datas inexistentes não normalizam',()=>{
   assert.equal(new Date(localEpoch('2026-12-07','14:00')).toISOString(),'2026-12-07T17:00:00.000Z');
@@ -34,4 +34,26 @@ test('Exportação não transforma indefinido em zero e protege fórmulas',()=>{
   const csv=matrix([rec],['2026-12-07']);
   assert.ok(csv.includes('"\'@Fixture";"\'=1+2";"";"2";"0"'));
   assert.throws(()=>matrix([{...rec,history:[...rec.history,rec.history[0]]}],['2026-12-07']));
+});
+
+test('matriz preserva matrículas, ingressos não realizados e históricos sem inventar vínculos',()=>{
+ const members=[{id:'a',email:'a@example.test',name:'Ana'},{id:'old',email:'old@example.test',name:'Anterior'}];
+ const en=[{id:'a@example.test',active:true,uid:'a',registration:'0001'},{id:'b@example.test',active:true,uid:'',registration:'0002'},{id:'x@example.test',active:true,uid:'a',registration:'0003'}];
+ const assignments=en.map(x=>({id:x.id,active:true,classId:'c1'}));
+ const rows=attendanceRoster(members,en,assignments,'c1');
+ assert.equal(rows.length,4);
+ assert.equal(rows.find(x=>x.email==='a@example.test').officialId,'0001');
+ assert.equal(rows.find(x=>x.email==='b@example.test').id,null);
+ assert.equal(rows.find(x=>x.email==='x@example.test').status,'Vínculo a conferir');
+ assert.equal(rows.find(x=>x.id==='old').status,'Histórico — conferir situação');
+ assert.match(matrix(rows.map(x=>({...x,history:[]})),['2026-12-07']),/Aguardando primeiro ingresso/);
+});
+test('cancelamento posterior preserva recibo e não conta presença ou falta',()=>{
+ const row={id:'2026-12-07-start',date:'2026-12-07',phase:'start',state:'absent'};
+ const w={id:row.id,date:row.date,phase:row.phase,cancelled:true};
+ const results=effectiveHistory([row],[w]);
+ assert.equal(row.state,'absent');assert.equal(results[0].state,'cancelled');
+ assert.equal(totals(results).absent,0);
+ assert.equal(effectiveHistory([row],[])[0].state,'pending');
+ assert.equal(effectiveHistory([row],[{...w,cancelled:false}])[0].state,'absent');
 });

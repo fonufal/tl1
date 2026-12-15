@@ -840,6 +840,7 @@ service cloud.firestore {
     function peerState(c,a) { return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerState/current; }
     function peerAssignment(c,a,u) { return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerAssignments/$(u); }
     function peerCanRead(c,a,t) { return peerDeliveryOn() && portalMember(c) && get(peerState(c,a)).data.phase == 'open' && t in get(peerAssignment(c,a,request.auth.uid)).data.targets; }
+    function pCommonDelivery(c,a) { let x=get(pActivity(c,a)).data; return peerDeliveryOn() && x.get('commonDelivery',false)==true && x.kind=='delivery' && x.mode=='individual' && request.time<x.deadline; }
     function pScore(n) { return n is number && n >= 0 && n <= 10; }
     function pStudentActivity(c, a) {
       return pEligible(c, a)
@@ -856,8 +857,17 @@ service cloud.firestore {
       allow update: if presentationsEnabled() && portalAdmin() &&
         (!exists(peerState(c,a)) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['published','updatedAt']));
       match /topics/{t} {
-        allow read: if presentationsEnabled() && (pStudentActivity(c, a) || portalAdmin() || pStaff(c, a));
-        allow create, delete: if presentationsEnabled() && portalAdmin();
+        allow get: if presentationsEnabled() && (portalAdmin() || pStaff(c,a) || (pStudentActivity(c,a) && (get(pActivity(c,a)).data.get('commonDelivery',false)==false || pOwnTopic(c,a,t))));
+        allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c,a) || (pStudentActivity(c,a) && get(pActivity(c,a)).data.get('commonDelivery',false)==false));
+        allow delete: if presentationsEnabled() && portalAdmin();
+        allow create: if presentationsEnabled() && (portalAdmin() || (
+          pEligible(c,a) && pReservationsOpen(c,a) && pCommonDelivery(c,a)
+          && request.resource.data.keys().hasOnly(['label','position','taken'])
+          && request.resource.data.label=='Trabalho individual' && request.resource.data.position==0 && request.resource.data.taken==true
+          && !exists(pClaim(c,a,request.auth.uid))
+          && getAfter(pClaim(c,a,request.auth.uid)).data.topicId==t
+          && getAfter(pReservation(c,a,t)).data.owner==request.auth.uid
+        ));
         allow update: if presentationsEnabled() && (portalAdmin() || (
           pEligible(c, a) && pReservationsOpen(c,a) && resource.data.taken == false && request.resource.data.taken == true
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['taken'])
@@ -878,7 +888,7 @@ service cloud.firestore {
           && request.resource.data.topicId is string
           && ((request.resource.data.role == 'owner'
             && request.resource.data.keys().hasOnly(['topicId','role','name','at'])
-            && get(pTopic(c, a, request.resource.data.topicId)).data.taken == false
+            && ((!pCommonDelivery(c,a) && get(pTopic(c, a, request.resource.data.topicId)).data.taken == false) || (pCommonDelivery(c,a) && !exists(pTopic(c,a,request.resource.data.topicId))))
             && getAfter(pTopic(c, a, request.resource.data.topicId)).data.taken == true
             && getAfter(pReservation(c, a, request.resource.data.topicId)).data.owner == u)
           || (request.resource.data.role == 'member' && pGroup(c, a)
@@ -899,8 +909,8 @@ service cloud.firestore {
           && request.resource.data.ownerName == get(portalMembership(c, request.auth.uid)).data.name
           && request.resource.data.status == 'active' && request.resource.data.count == 1
           && request.resource.data.reservationId is string && request.resource.data.reservationId.size() == 36
-          && request.resource.data.topic == get(pTopic(c, a, t)).data.label
-          && get(pTopic(c, a, t)).data.taken == false && getAfter(pTopic(c, a, t)).data.taken == true
+          && request.resource.data.topic == getAfter(pTopic(c, a, t)).data.label
+          && ((!pCommonDelivery(c,a) && get(pTopic(c,a,t)).data.taken==false) || (pCommonDelivery(c,a) && !exists(pTopic(c,a,t)))) && getAfter(pTopic(c, a, t)).data.taken == true
           && !exists(pClaim(c, a, request.auth.uid))
           && getAfter(pClaim(c, a, request.auth.uid)).data.topicId == t;
         allow update: if presentationsEnabled() && (portalAdmin() || (

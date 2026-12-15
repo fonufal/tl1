@@ -49,11 +49,12 @@ export async function saveActivity(classes,input,{id=null}={}){
   targets.forEach((c,k)=>{
    const old=prev[k].data(),oldTopics=topicReads[k],a=base(c,id);
    if(old?.locked&&old.peerReviewCount>0)throw Error('Distribuição de avaliações já preparada; preserve a configuração.');
+   if(old?.published&&(old.peerReviewCount>0||x.peerReviewCount>0)&&(Boolean(old.commonDelivery)!==x.commonDelivery||(old.peerReviewCount||0)!==x.peerReviewCount||old.peerDeadline?.toMillis()!==(x.peerDeadlineMillis??undefined)||old.deadline?.toMillis()!==(x.deadlineMillis??undefined)||old.kind!==x.kind||old.mode!==x.mode))throw Error('Retire a publicação antes de modificar a configuração de avaliação.');
    if(old&&old.scope.length!==targets.length)throw Error('O escopo original deve ser mantido.');
    if(old&&JSON.stringify([...old.scope].sort())!==JSON.stringify([...targets].sort()))throw Error('O escopo original deve ser mantido.');
    const hasReservation=oldTopics.some(t=>t.data()?.taken);
    if(hasReservation&&(old.kind!==x.kind||old.mode!==x.mode||oldTopics.length!==x.topics.length||oldTopics.some((t,i)=>t.data()?.label!==x.topics[i])))throw Error('Esta atividade já tem reservas. Mantenha a lista e o tipo, ou crie uma nova.');
-   tx.set(a,{name:x.name,instructions:x.instructions,kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer,peerReviewCount:x.peerReviewCount,peerDeadline:x.peerDeadlineMillis===null?null:Timestamp.fromMillis(x.peerDeadlineMillis),date:x.date,deadline:x.deadlineMillis===null?null:Timestamp.fromMillis(x.deadlineMillis),scope:targets,topicIds,published:old?.published===true,locked:old?.locked===true,updatedAt:serverTimestamp(),createdAt:old?.createdAt??serverTimestamp(),createdBy:old?.createdBy??self().uid});
+   tx.set(a,{name:x.name,instructions:x.instructions,kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer,commonDelivery:x.commonDelivery,peerReviewCount:x.peerReviewCount,peerDeadline:x.peerDeadlineMillis===null?null:Timestamp.fromMillis(x.peerDeadlineMillis),date:x.date,deadline:x.deadlineMillis===null?null:Timestamp.fromMillis(x.deadlineMillis),scope:targets,topicIds,published:old?.published===true,locked:old?.locked===true,updatedAt:serverTimestamp(),createdAt:old?.createdAt??serverTimestamp(),createdBy:old?.createdBy??self().uid});
    x.topics.forEach((label,i)=>{if(oldTopics[i]?.data()?.label!==label)tx.set(base(c,id,'topics',topicIds[i]),{label,position:i,taken:false});});
    oldTopics.slice(x.topics.length).forEach(t=>tx.delete(t.ref));
   });
@@ -212,4 +213,18 @@ export async function releaseOral(c,state,rows){
  const batch=writeBatch(db);
  for(const row of rows)for(const p of row.participants)batch.set(root(c,'histories',p.id,'presentations',state.activityId),{activityId:state.activityId,title:state.title,topic:row.topic,mean:row.mean,received:row.received,expected:row.expected,kind:'oral',detailsReleased:false,releasedAt:serverTimestamp()});
  await batch.commit();
+}
+
+export async function reserveCommon(c,a){
+ const u=self(),claim=base(c,a,'claims',u.uid),id='w'+crypto.randomUUID(),topic=base(c,a,'topics',id),res=base(c,a,'reservations',id),rid=crypto.randomUUID();
+ await runTransaction(db,async tx=>{
+  const [ar,cr,m]=await Promise.all([tx.get(base(c,a)),tx.get(claim),tx.get(member(c,u.uid))]);
+  const act=ar.data();
+  if(cr.exists())return;
+  if(!act?.published||act.commonDelivery!==true||act.locked===true||act.kind!=='delivery'||act.mode!=='individual'||!m.exists())throw Error('Entrega indisponível.');
+  tx.set(topic,{label:'Trabalho individual',position:0,taken:true});
+  tx.set(claim,{topicId:id,role:'owner',name:m.data().name,at:serverTimestamp()});
+  tx.set(res,{owner:u.uid,ownerName:m.data().name,topic:'Trabalho individual',status:'active',count:1,reservationId:rid,at:serverTimestamp()});
+ });
+ return ownClaim(c,a);
 }

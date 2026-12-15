@@ -234,7 +234,7 @@ function peerAccessPlan_(c,token,cls,act){
  }
  for(const row of assignments)for(const t of row.targets){if(!readers.has(t))throw Error('Invalid allocation');readers.get(t).push(roster.get(row.id))}
  if([...readers.values()].some(x=>x.length!==s.required))throw Error('Unbalanced allocation');
- return {root,a,s,items:[...ownerByTopic].map(([t,u])=>({topic:t,owner:roster.get(u),link:submissionMap.get(t).link,reviewers:readers.get(t)}))};
+ return {root,a,s,items:[...ownerByTopic].map(([t,u])=>({topic:t,uid:u,owner:roster.get(u),link:submissionMap.get(t).link,reviewers:readers.get(t)}))};
 }
 function preparePeerAccess(token,cls,act,confirmExternal){
  try{
@@ -253,12 +253,14 @@ function preparePeerAccess(token,cls,act,confirmExternal){
      continue; // teacher confirmed accessibility; never fetch arbitrary external URLs.
     }
     if(used.has(id))throw Error('Arquivo repetido');used.add(id);
-    const f=Drive.Files.get(id,{fields:'id,trashed,driveId,mimeType,capabilities(canShare),owners(emailAddress)'});
+    const f=Drive.Files.get(id,{fields:'id,trashed,driveId,mimeType,parents,appProperties,capabilities(canShare),owners(emailAddress)'});
     if(f.trashed||f.driveId||f.mimeType==='application/vnd.google-apps.folder'||f.mimeType==='application/vnd.google-apps.shortcut'||f.capabilities?.canShare!==true||f.owners?.length!==1)throw Error('Arquivo sem autorização de compartilhamento');
     const owner=String(f.owners[0].emailAddress||'').toLowerCase(),teacher=c.ownerEmail.toLowerCase();
     if(owner!==teacher&&owner!==item.owner)throw Error('Proprietário não autorizado');
+    if(owner===teacher&&(!f.parents?.includes(c.deliveryFolderId)||f.appProperties?.tl1SubmissionKey!==key_([c.term,cls,act,item.topic].join('\n'))||f.appProperties?.tl1Uploader!==key_(item.uid)))throw Error('Arquivo docente não pertence a esta entrega.');
     if(c.pilot&&owner!==teacher)throw Error('No piloto, use somente arquivos de teste do docente.');
-    const allowed=[...new Set([item.owner,teacher,...item.reviewers])].filter(x=>x!==owner);
+    const authorizedMonitors=(c.reviewersByActivity?.[cls+'|'+act]||[]).map(x=>String(x).trim().toLowerCase());
+    const allowed=[...new Set([item.owner,teacher,...item.reviewers,...authorizedMonitors])].filter(x=>x!==owner);
     const existing=perms_(id);
     if(existing.some(x=>x.deleted!==true&&(x.type!=='user'||!x.emailAddress||!(x.role==='owner'&&x.emailAddress.toLowerCase()===owner||x.role==='reader'&&allowed.includes(x.emailAddress.toLowerCase())||x.role==='writer'&&x.emailAddress.toLowerCase()===teacher&&owner!==teacher))))throw Error('Permissões preexistentes não autorizadas');
     pending.push({id,owner,teacher,allowed,existing});
@@ -269,7 +271,7 @@ function preparePeerAccess(token,cls,act,confirmExternal){
     if(!exactReaders(after,f.owner,f.allowed))throw Error('ACL não confirmada');
    }
    const check=peerAccessPlan_(c,token,cls,act);
-   if(JSON.stringify(check.items)!==JSON.stringify(plan.items))throw Error('Distribution changed');
+   if(JSON.stringify(check.items.map(x=>({...x,reviewers:[...x.reviewers].sort()})).sort((x,y)=>x.topic.localeCompare(y.topic)))!==JSON.stringify(plan.items.map(x=>({...x,reviewers:[...x.reviewers].sort()})).sort((x,y)=>x.topic.localeCompare(y.topic))))throw Error('Distribution changed');
    const statePath=[...plan.root,'peerState','current'],tx=request_(base_(c)+':beginTransaction',token,{options:{readWrite:{}}},'post').transaction;
    let committed=false;
    try{

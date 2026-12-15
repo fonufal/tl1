@@ -90,6 +90,7 @@ function adminModules(host,profile){
  }
  function setDraft(d){
   stored=d?.revision?d:null;below.hidden=!stored;acl.checked=confirm.checked=false;
+  const auto=!!stored?.pdfId&&profile.config?.courseVerifyEnabled===true;verifyPublish.hidden=!auto;publish.hidden=auto;acl.parentElement.hidden=auto;
   if(!d){id.value=date.value=time.value=unit.value=title.value=description.value=reading.value=pdf.value=original.value='';state.value='prevista'}
   else{
    scope.value=d.scope;id.value=d.lessonId;date.value=d.date;time.value=d.completedTime;
@@ -152,7 +153,7 @@ function adminModules(host,profile){
   finally{busyState(false)}
  };
  function busyState(value){
-  busy=value;save.disabled=publish.disabled=term.disabled=drafts.disabled=importBtn.disabled=value;
+  busy=value;save.disabled=publish.disabled=verifyPublish.disabled=term.disabled=drafts.disabled=importBtn.disabled=value;
  }
  form.onsubmit=async e=>{
   e.preventDefault();if(busy)return;busyState(true);
@@ -168,6 +169,7 @@ function adminModules(host,profile){
  };
  publish.onclick=async()=>{
   if(busy||!stored||below.hidden||!confirm.checked){say('Confirme a publicação do rascunho salvo.');return}
+  if(stored.pdfId&&profile.config?.courseVerifyEnabled===true){say('Use a verificação automática do PDF.');return}
   busyState(true);
   try{
    const targetIds=[...targets.querySelectorAll('input:checked')].map(x=>x.value);

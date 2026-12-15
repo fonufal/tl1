@@ -10,9 +10,8 @@ export function validatePackage(pkg){
  const open=new Map();
  for(const [i,s] of pkg.steps.entries()){
   if(s.type==='hypothesis'){if(open.has(s.questionId))throw Error('Hipótese repetida sem reconsideração: etapa '+(i+1));open.set(s.questionId,i);}
-  if(s.type==='reconsider'){const start=open.get(s.questionId);if(start===undefined||!pkg.steps.slice(start+1,i).some(x=>x.type==='evidence'))throw Error('Reconsideração exige hipótese da mesma questão e evidência intermediária: etapa '+(i+1));open.delete(s.questionId);}
+  if(s.type==='reconsider'){const start=open.get(s.questionId);if(start===undefined)throw Error('Reconsideração exige hipótese anterior da mesma questão: etapa '+(i+1));open.delete(s.questionId);}
  }
- if(open.size)throw Error('Toda hipótese deve ter reconsideração após evidência.');
  if(new TextEncoder().encode(JSON.stringify(pkg)).length>150000)throw Error('O pacote excede 150 kB.');
  if(new TextEncoder().encode(JSON.stringify(steps)).length>400000)throw Error('As etapas excedem o limite seguro.');
  if(pkg.steps.some(s=>s.confidence!=null&&typeof s.confidence!=='boolean'))throw Error('Confiança deve ser verdadeira ou falsa.');

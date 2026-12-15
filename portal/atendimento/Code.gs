@@ -43,7 +43,7 @@ function identify_(c,token){
  const a=readDoc_(c,token,['portalV2Offers',c.term,'emailAssignments',email]);
  if(a.active!==true||!portal.classIds.includes(a.classId))throw Error('Sem turma ativa.');
  const prefix=['portalV2Classes',a.classId],en=readDoc_(c,token,[...prefix,'eligibleEmails',email]),mem=readDoc_(c,token,[...prefix,'members',u.localId]),cl=readDoc_(c,token,prefix);
- if(en.active!==true||en.uid!==u.localId||mem.email!==email||cl.term!==c.term||cl.status!=='active')throw Error('Sem vínculo autorizado.');
+ if(en.active!==true||en.uid!==u.localId||mem.email!==email||cl.term!==c.term||(cl.status??'active')!=='active')throw Error('Sem vínculo autorizado.');
  return {uid:u.localId,email,owner:hash_(c.term+'\n'+u.localId)};
 }
 function hash_(s){return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8).map(b=>((b+256)%256).toString(16).padStart(2,'0')).join('')}

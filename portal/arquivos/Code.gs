@@ -157,12 +157,12 @@ function publishCourse(token,raw){
    const indices=ids.map((_,i)=>i).filter(i=>!(v.scope==='TODAS'&&prior[i]?.sourceScope===ids[i]));
    if(!indices.length)return {confirmed:true,published:0,preserved:ids.length};
    verifyFolder_(c.courseFolderId,c);pdfMeta_(draft.pdfId,c.courseFolderId);
-   const readers=new Set();
+   const readers=new Set(),enrollmentPaths=[],assignmentPaths=[];
    for(const i of indices){
     const cls=get_(c,token,['portalV2Classes',ids[i]]);
     if(cls?.term!==c.term||(cls.status??'active')!=='active')throw Error('Denied');
     for(const row of list_(c,token,['portalV2Classes',ids[i],'eligibleEmails']))if(row.active===true){
-     if(!row.id.includes('@'))throw Error('Invalid roster');readers.add(row.id.toLowerCase());
+     if(!row.id.includes('@'))throw Error('Invalid roster');const email=row.id.toLowerCase();if(readers.has(email))throw Error('Conflicting roster');readers.add(email);enrollmentPaths.push(['portalV2Classes',ids[i],'eligibleEmails',email]);assignmentPaths.push(['portalV2Offers',c.term,'emailAssignments',email]);
     }
    }
    if(!readers.size||c.pilot&&[...readers].some(x=>!c.testEmails.map(s=>s.toLowerCase()).includes(x)))throw Error('Invalid roster');
@@ -174,6 +174,10 @@ function publishCourse(token,raw){
    try{
     const [stored,...actual]=txRead_(c,token,tx,[draftPath,...dest]);
     if(stored?.revision!==v.revision||stored.pdfId!==draft.pdfId||actual.some((x,i)=>(x?.revision??0)!==(prior[i]?.revision??0)))throw Error('State changed');
+    // Re-read all authorizations in the same transaction, in bounded batches.
+    // Firestore rules still enforce the teacher role and publication revision.
+    for(let start=0;start<enrollmentPaths.length;start+=30){const en=enrollmentPaths.slice(start,start+30),as=assignmentPaths.slice(start,start+30),rows=txRead_(c,token,tx,[...en,...as]);for(let j=0;j<en.length;j++)if(rows[j]?.active!==true||rows[j+en.length]?.active!==true||rows[j+en.length]?.classId!==en[j][1])throw Error('Roster changed')}
+    if(!exactReaders(perms_(draft.pdfId),c.ownerEmail,[...readers]))throw Error('ACL changed');
     const writes=[],expected=[];
     for(const i of indices){
      if(actual[i]?.sourceScope===v.scope&&actual[i]?.draftRevision===v.revision)continue;

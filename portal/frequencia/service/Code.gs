@@ -56,7 +56,7 @@ function mark_(c,who,phase,position){
   const [cl,en,member,window,old]=read_(c,owner,tx,[name_(c,p),name_(c,[...p,'eligibleEmails',who.email]),name_(c,[...p,'members',who.uid]),name_(c,[...p,'attendanceSchedule',wid]),name_(c,[...p,'histories',who.uid,'attendance',wid])]);
   if(cl?.term!==c.term||(cl.status??'active')!=='active'||en?.active!==true||en.uid!==who.uid||member?.email!==who.email)throw Error('Denied');
   if(!window||window.date!==date||window.phase!==phase||window.cancelled!==false)return 'closed';
-  if(old?.state==='present')return 'confirmed';
+  if(old?.state==='present'&&old.date===date&&old.phase===phase)return 'confirmed';
   if(old)return 'review'; // Never overwrite administrative entries, including absences.
   const [loc]=read_(c,owner,tx,[name_(c,[...p,'locations',window.locationId])]);
   const state=evaluateAttendance(position,window,loc,Date.now());

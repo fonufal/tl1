@@ -9,7 +9,7 @@ test('feriados e passado',()=>{const s=ctx.bookingSlots({...cfg,blockedDates:['2
 
 // Restricted Calendar service, no real OAuth or events.
 const code=fs.readFileSync(new URL('../Code.gs',import.meta.url),'utf8');
-const dedicated='c_test@group.calendar.google.com',calendarConfig={calendarAccess:'app-created',calendarId:dedicated,primaryCalendarId:'primary@example.test',conflictCalendarIds:[dedicated]};
+const dedicated='c_test@group.calendar.google.com',calendarConfig={pilot:true,calendarAccess:'app-created',calendarId:dedicated,primaryCalendarId:'primary@example.test',conflictCalendarIds:[dedicated]};
 const adapter=(pages,timezone='America/Maceio')=>{
  const calls=[];
  const calendar={Calendars:{get:id=>{calls.push(id);return {id,timeZone:timezone}}},Events:{list:(id,opt)=>{calls.push({id,opt});if(!pages.length)throw Error('unexpected read');return pages.shift()}}};
@@ -57,9 +57,9 @@ test('provisionamento da agenda exige piloto fechado e evita criação repetida'
 function bookingFixture(){
  const start='2027-03-01T20:00:00.000Z',end='2027-03-01T20:15:00.000Z',term='piloto-20261215';
  const rows=new Map(),cfg={calendarAccess:'app-created',calendarId:dedicated,primaryCalendarId:'primary@example.test',conflictCalendarIds:[dedicated],pilot:true,term,room:'Sala fictícia',meetUrl:'https://meet.google.com/abc-defg-hij',ownerEmail:'teacher@example.test',startDate:'2027-03-01',endDate:'2027-03-31',horizonDays:28,blockedDates:[]};
- let inserts=0,removed=0,mails=0,lock=false,corrupt=false;
+ let inserts=0,removed=0,mails=0,lock=false,corrupt=false,external=[];
  const clone=x=>structuredClone(x),check=id=>assert.equal(id,dedicated);
- const service={Calendars:{get:id=>{check(id);return {id,timeZone:'America/Maceio'}}},Events:{
+ const service={Freebusy:{query:q=>({calendars:Object.fromEntries(q.items.map(x=>[x.id,{busy:clone(external)}]))})},Calendars:{get:id=>{check(id);return {id,timeZone:'America/Maceio'}}},Events:{
   list:(id,opt)=>{check(id);let items=[...rows.values()];if(opt.privateExtendedProperty)items=items.filter(e=>opt.privateExtendedProperty.every(f=>{const [k,v]=f.split('=');return e.extendedProperties.private[k]===v}));return {items:clone(items)}},
   insert:(event,id,opt)=>{check(id);assert.equal(opt.sendUpdates,'all');assert.equal(lock,true);assert.equal(rows.has(event.id),false);inserts++;rows.set(event.id,clone(event));return clone(event)},
   get:(id,key)=>{check(id);const e=clone(rows.get(key));if(corrupt&&e)e.visibility='public';return e},
@@ -70,7 +70,7 @@ function bookingFixture(){
  class Clock extends Date{static now(){return Date.parse('2027-02-28T12:00:00Z')}constructor(...args){super(...(args.length?args:[Clock.now()]))}}
  const src=fs.readFileSync(new URL('../Slots.gs',import.meta.url),'utf8')+'\n'+code;
  const m=new Function('Date','Calendar','LockService','MailApp','Utilities','adapter',src+'\ncfg_=()=>adapter.cfg;identify_=(c,t)=>adapter.who(t);hash_=s=>adapter.hash(s);return {availability,reserve,cancelBooking};')(Clock,service,{getScriptLock:()=>({tryLock:()=>{if(lock)return false;lock=true;return true},releaseLock:()=>{lock=false}})},{getRemainingDailyQuota:()=>100,sendEmail:()=>{mails++}},{formatDate:()=> 'fixture'},{cfg,who,hash:s=>Array.from(s,x=>x.charCodeAt(0).toString(16)).join('')});
- return {m,rows,start,end,cfg,counts:()=>({inserts,removed,mails}),corrupt:()=>corrupt=true};
+ return {m,rows,start,end,cfg,counts:()=>({inserts,removed,mails}),corrupt:()=>corrupt=true,external:x=>external=x};
 }
 test('Atendimento Apps Script: reserva confirmada, conflito entre contas, retry, cancelamento e nova reserva',()=>{
  const f=bookingFixture(),id='a'.repeat(32);
@@ -117,4 +117,12 @@ test('produção cria agenda própria desativada e não reutiliza calendário do
  let inserts=0;const f=new Function('PropertiesService','LockService','Calendar',code+'\nreturn provisionProductionCalendar_;')({getScriptProperties:()=>props},{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},{Calendars:{insert:o=>{assert.equal(o.summary,'Atendimento TL1');inserts++;return {id:dedicated}},get:id=>({id})}});
  assert.deepEqual(f(),{created:true,id:dedicated});assert.deepEqual(f(),{created:false,id:dedicated});assert.equal(inserts,1);
  map.delete('TL1_BOOKING_APP_CALENDAR_MODE');assert.throws(f);assert.equal(inserts,1);
+});
+
+test('reserva verifica novamente disponibilidade externa sob trava e não cria compromisso em conflito',()=>{
+ const f=bookingFixture(),id='external@example.test';f.cfg.externalConflictsPolicy='freebusy-confirmed';f.cfg.availabilityCalendarIds=[id];
+ assert.ok(f.m.availability('a').slots.some(s=>s.start===f.start));
+ f.external([{start:f.start,end:f.end}]);assert.throws(()=>f.m.reserve('a',f.start,'virtual','a'.repeat(32)),/Horário indisponível/);
+ assert.deepEqual(f.counts(),{inserts:0,removed:0,mails:0});
+ f.external([]);assert.equal(f.m.reserve('a',f.start,'virtual','a'.repeat(32)).start,f.start);
 });

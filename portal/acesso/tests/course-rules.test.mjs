@@ -62,6 +62,13 @@ try{
  await assertFails(publicationBatch([[classA,published('TODAS',{availableAt:Timestamp.fromMillis(1)})]]));
  await assertFails(publicationBatch([[classA,published('TODAS',{downloadVerified:false})]]));
  await assertFails(setDoc(lesson(admin,classA),published('TODAS')));
+ // No service or explicit manual policy: even the teacher cannot publish a PDF.
+ await assertFails(publicationBatch([[classA,published('TODAS')],[classB,published('TODAS')]]));
+ const cfg=doc(admin,'portalV2Config','current');
+ await setDoc(cfg,{courseManualAclAllowed:true,courseVerifyEnabled:true},{merge:true});
+ // A manual flag cannot override the automated receipt requirement.
+ await assertFails(publicationBatch([[classA,published('TODAS')],[classB,published('TODAS')]]));
+ await setDoc(cfg,{courseVerifyEnabled:false},{merge:true});
  await assertSucceeds(publicationBatch([[classA,published('TODAS')],[classB,published('TODAS')]]));
  for(const user of [anon,outside,monitor,b])await assertFails(getDocFromServer(lesson(user,classA)));
  for(const [user,id] of [[a,classA],[b,classB],...(isPilot?[]:[[old,'old']])]){

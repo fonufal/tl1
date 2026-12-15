@@ -1,3 +1,4 @@
+import {openPrivateFiles} from '../live/files-bridge.mjs';
 import * as svc from './presentation-firebase.js';
 import {remaining,toCsv,validId,presentationClasses,presentationTargets} from './presentation-core.mjs';
 const stage=document.querySelector('#stage'),nav=document.querySelector('#nav'),logout=document.querySelector('#logout');
@@ -144,6 +145,11 @@ async function submission(v,c,a){
  const t=d.claim.topicId,s=await svc.ownSubmission(c,a,t);if(v!==epoch)return;
  const x=d.activity;
  set(heading('ENTREGA',x.name)+grid('<h2>'+esc(d.topics.find(y=>y.id===t)?.label)+'</h2><p>'+esc(x.instructions)+'</p>'+actions(link(id('activity',c,a),'Voltar')),s?'<div class="notice"><h2>Registro de entrega confirmado</h2><p>O portal registrou a referência; o arquivo permanece no '+(s.destination==='sigaa'?'SIGAA':'Drive')+'.</p><p>'+esc(s.reference||'Acesso aos avaliadores conforme as permissões do arquivo.')+'</p></div>':'<form id="delivery"><label class="field"><span>Formato</span><select name="format">'+(x.format!=='link'?opt('pdf','PDF'): '')+(x.format!=='pdf'?opt('link','Link'): '')+'</select></label><label class="field"><span>Destino</span><select name="destination" id="destination">'+opt('drive','Arquivo ou link restrito no Drive')+opt('sigaa','Entrega já realizada no SIGAA')+'</select></label><div id="drive-fields"><p>Carregue o PDF no Drive institucional, compartilhe como leitor apenas com os avaliadores indicados pelo professor e cole aqui o link do arquivo.</p><p><a class="secondary" href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer">Abrir Drive em outra aba ↗</a></p><label class="field"><span>Link restrito do arquivo</span><input type="url" name="link" placeholder="https://drive.google.com/file/d/…" required></label><label class="check"><input type="checkbox" name="restricted" required> O acesso é restrito aos avaliadores autorizados. Não use “qualquer pessoa com o link”.</label><p>O portal não pode verificar as permissões do Drive. Se não puder confirmar o compartilhamento restrito, use o SIGAA.</p></div><div hidden id="reference"><p><a class="secondary" href="https://sigaa.sig.ufal.br/" target="_blank" rel="noopener noreferrer">Abrir SIGAA em outra aba ↗</a></p><label class="field"><span>Referência da entrega já realizada no SIGAA</span><input name="reference" maxlength="240" disabled></label></div><button class="primary" type="submit">Registrar entrega ↗</button>'+notice+'</form>'));
+ if(!s&&x.format!=='link'&&ctx.config?.directPdfEnabled===true&&ctx.config?.filesServiceUrl){
+  const direct=document.createElement('button');direct.type='button';direct.className='primary';direct.textContent='Enviar PDF diretamente ↗';
+  direct.onclick=async()=>{direct.disabled=true;try{await openPrivateFiles('delivery',{classId:c,activityId:a,topicId:t})}catch(e){tell(fail(e));direct.disabled=false}};
+  document.querySelector('#delivery')?.prepend(direct);
+ }
  const select=document.querySelector('#destination');
  if(select)select.onchange=()=>{
   const drive=select.value==='drive',driveFields=document.querySelector('#drive-fields'),reference=document.querySelector('#reference');

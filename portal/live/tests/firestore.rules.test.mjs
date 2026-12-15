@@ -64,11 +64,27 @@ try{
  await assertFails(getDoc(index(dbA,guestEmail)));
  await assertFails(getDoc(cls(guest,'c2','eligibleEmails',guestEmail)));
  await assertFails(setDoc(cls(dbAdmin,'c2','eligibleEmails',guestEmail),{active:true,uid:'',name:''}));
+ // Reject arbitrary names even when a student is authorized by email alone.
+ const forgedGuest=writeBatch(guest);
+ forgedGuest.update(cls(guest,'c1','eligibleEmails',guestEmail),{uid:'guest',boundAt:serverTimestamp()});
+ forgedGuest.set(cls(guest,'c1','members','guest'),{name:'Nome inventado',email:guestEmail,boundAt:serverTimestamp()});
+ await assertFails(forgedGuest.commit());
  const bindGuest=writeBatch(guest);
  bindGuest.update(cls(guest,'c1','eligibleEmails',guestEmail),{uid:'guest',boundAt:serverTimestamp()});
- bindGuest.set(cls(guest,'c1','members','guest'),{name:'',email:guestEmail,boundAt:serverTimestamp()});
+ bindGuest.set(cls(guest,'c1','members','guest'),{name:'Estudante',email:guestEmail,boundAt:serverTimestamp()});
  await assertSucceeds(bindGuest.commit());
  await assertSucceeds(getDoc(live(guest)));
+ assert.equal((await getDoc(cls(guest,'c1','members','guest'))).data().name,'Estudante');
+ const namedEmail='named@example.test',named=env.authenticatedContext('named',{...claims(namedEmail),name:'Nome Google'}).firestore();
+ const addNamed=writeBatch(dbAdmin);
+ addNamed.set(cls(dbAdmin,'c1','eligibleEmails',namedEmail),{active:true,uid:'',name:''});
+ addNamed.set(index(dbAdmin,namedEmail),{active:true,classId:'c1'});
+ await assertSucceeds(addNamed.commit());
+ const bindNamed=writeBatch(named);
+ bindNamed.update(cls(named,'c1','eligibleEmails',namedEmail),{uid:'named',boundAt:serverTimestamp()});
+ bindNamed.set(cls(named,'c1','members','named'),{name:'Nome Google',email:namedEmail,boundAt:serverTimestamp()});
+ await assertSucceeds(bindNamed.commit());
+ assert.equal((await getDoc(cls(named,'c1','members','named'))).data().name,'Nome Google');
  const audit=doc(dbAdmin,'portalV2Offers','2026.2','rosterAudit','event');
  await assertSucceeds(setDoc(audit,{by:'admin',email:guestEmail,action:'add',from:null,to:'c1',at:serverTimestamp()}));
  await assertFails(updateDoc(audit,{to:'c2'}));

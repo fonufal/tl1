@@ -559,3 +559,6 @@ Ver [revisão e matriz residual](portal/REVISAO_2026-12-15.md). Os serviços sep
 ## Avaliação de entregas por pares — 15/12/2026
 
 [Protocolo permanente e critérios de aceite](portal/AVALIACAO_PARES.md). Entrega individual por PDF ou link de arquivo/vídeo, avaliação opcional pelos pares, k configurável (3 padrão), participantes que entregaram e vínculo ativo, distribuição equilibrada exclusivamente por turma, sem autoavaliação, tarefa completa só com entrega e k avaliações realizadas. Média simples das k recebidas. Não imputar zeros por ausência de avaliações de terceiros, preservar pendências. Implantação somente após homologação.
+
+
+Avaliação por pares implementada no candidato 5f0ceed662f1cb2e3e3ce86954e2b594322a6e09; aplicar [protocolo atualizado](portal/AVALIACAO_PARES.md), com acompanhamento de entregas, pendências e resultados. Preservar decisão docente sobre avaliações faltantes.

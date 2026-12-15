@@ -157,3 +157,6 @@ EM QUESTÃO: preparar rascunhos permanentes por aula com base nos slides utiliza
 ## Avaliação por pares de entregas — trabalho residual
 
 Executar somente a seção de homologação de [AVALIACAO_PARES.md](AVALIACAO_PARES.md), candidato bad883db3f1302e9566adfd7dbeb6dfb97065b72. Não reconstruir sorteio ou UI; corrigir falhas verificadas nos testes. Não usar estudantes reais nem adicionar contas de teste sem autorização.
+
+
+Atualização do candidato de avaliação por pares: 5f0ceed662f1cb2e3e3ce86954e2b594322a6e09. Executar somente os testes de integração do [protocolo atualizado](AVALIACAO_PARES.md); não reconstruir o módulo.

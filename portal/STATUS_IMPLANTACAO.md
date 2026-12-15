@@ -172,3 +172,7 @@ Banco docente de 15/12: 9 pacotes, 55 questões distintas, 57 etapas, fontes por
 ### Avaliação de entregas por pares
 
 [Candidato e requisitos](AVALIACAO_PARES.md), revisão bad883db3f1302e9566adfd7dbeb6dfb97065b72. Implementação em branch, 53 combinações de distribuição testadas por funções puras e médias/ausências conferidas. Sem ativação, sem dados de alunos, sem ação do DOT. Piloto de k=3 requer pelo menos 4 participantes na mesma turma; usar fixtures e respeitar limite de contas reais autorizadas.
+
+
+### Implementação aprovada — avaliação de entregas por pares
+Candidato 5f0ceed662f1cb2e3e3ce86954e2b594322a6e09: acompanhamento completo, links dos trabalhos no painel docente, pendências individualizadas, prazo e retry idempotente. Oito grupos de regressão em JavaScript e cinco asserções de URL em Node passaram, sem homologação integrada. Ver [protocolo](AVALIACAO_PARES.md). Produção intocada.

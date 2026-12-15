@@ -89,3 +89,6 @@ Seguir [REVISAO_2026-12-15.md](REVISAO_2026-12-15.md), candidato 35d9d35a692dba5
 ## Extensão de 15/12 — avaliação de entregas por pares
 
 [Protocolo e roteiro de homologação](AVALIACAO_PARES.md). Incorporar ao candidato, preservar demais módulos; nenhuma publicação antes de testes de ACL, emulador e OAuth. Não reduzir k nem ampliar contas sem decisão docente.
+
+
+Revisão de avaliação por pares aprovada para implementação candidata: 5f0ceed662f1cb2e3e3ce86954e2b594322a6e09. Seguir [protocolo atualizado](AVALIACAO_PARES.md) para homologação, antes de qualquer ativação.

@@ -61,7 +61,8 @@ function visibleModule(key,m,cls,teacher=false){
   else if(cls.role==='historical')route+='#mine';
  }else if(key==='questao'){
   route+='?turma='+encodeURIComponent(cls.id);
-  if(teacher||cls.role==='projector')route+=cls.role==='projector'?'#project':'#admin';
+  if(cls.role==='monitor'){if(current.config.quizMonitorEnabled!==true||!cls.scopes.includes('quiz'))return null;route+='#monitor';}
+  else if(teacher||cls.role==='projector')route+=cls.role==='projector'?'#project':'#admin';
   else if(cls.role==='historical')route+='#mine';
  }
  return link(m.label,route);

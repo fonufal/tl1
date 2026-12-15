@@ -1,8 +1,23 @@
 // Private ACL worker. Every externally callable entry authenticates Firebase first.
-// Service OAuth is used ONLY for authorization reads and the two private journal collections.
+// Only a dedicated Firebase Auth principal. Never use a Workspace/IAM token.
 function aclToken_(c,cleanupOnly=false){
  if(!cleanupOnly&&c.aclWorkerEnabled!==true)throw Error('Gestão de permissões não homologada.');
- return ScriptApp.getOAuthToken();
+ const props=PropertiesService.getScriptProperties();
+ const refresh=props.getProperty('TL1_ACL_FIREBASE_REFRESH_TOKEN'),uid=c.aclWorkerUid;
+ if(!refresh||!validKey(uid))throw Error('Identidade do diário não configurada.');
+ const cache=CacheService.getScriptCache(),ck='tl1AclFirebase:'+key_([c.projectId,uid,refresh].join('|'));
+ let token=cache.get(ck);
+ if(!token){
+  const response=UrlFetchApp.fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(c.apiKey),{method:'post',payload:{grant_type:'refresh_token',refresh_token:refresh},muteHttpExceptions:true,followRedirects:false});
+  if(response.getResponseCode()!==200)throw Error('Autenticação do diário indisponível.');
+  const d=JSON.parse(response.getContentText());
+  if(d.user_id!==uid||d.project_id!==c.projectId||typeof d.id_token!=='string')throw Error('Identidade inválida.');
+  token=d.id_token;
+ }
+ const claims=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(token.split('.')[1])).getDataAsString());
+ if(claims.sub!==uid||claims.aud!==c.projectId||claims.iss!=='https://securetoken.google.com/'+c.projectId||claims.firebase?.sign_in_provider!=='custom'||claims.tl1_file_service!==true||!(claims.exp>Date.now()/1000+60))throw Error('Identidade inválida.');
+ cache.put(ck,token,Math.min(300,Math.floor(claims.exp-Date.now()/1000-60)));
+ return token;
 }
 function aclPath_(c,id){if(!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Invalid file');return ['portalV2Offers',c.term,'fileAcl',id]}
 function aclJobPath_(c,id){return ['portalV2Offers',c.term,'fileAclJobs',key_(id)]}

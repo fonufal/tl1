@@ -609,8 +609,26 @@ service cloud.firestore {
           && request.resource.data.boundAt == request.time
         );
       }
+      // Explicit, revocable operational delegation; never exposes private runs.
+      function quizMonitorOn() {
+        return portalQuizEnabled() && portalConfigData().get('quizMonitorEnabled',false)==true && portalMonitor(classId,'quiz');
+      }
+      function monitorQuizAction() {
+        let old = resource.data;
+        let next = request.resource.data;
+        return quizMonitorOn() && old.phase=='question'
+          && request.time < old.openedAt + duration.value(old.seconds,'s')
+          && next.updatedAt==request.time
+          && (
+            (next.phase=='question' && next.seconds==old.seconds+30 && next.seconds<=600
+              && next.diff(old).affectedKeys().hasOnly(['seconds','updatedAt']))
+            || (next.phase=='closed' && next.closeMode=='monitor'
+              && next.diff(old).affectedKeys().hasOnly(['phase','closeMode','updatedAt']))
+          );
+      }
       match /quizLive/{id} {
-        allow get: if id == 'current' && (portalAdmin() || (portalQuizEnabled() && (portalMember(classId) || portalProjector(classId))));
+        allow get: if id == 'current' && (portalAdmin() || (portalQuizEnabled() && (portalMember(classId) || portalProjector(classId) || quizMonitorOn())));
+        allow update: if id=='current' && monitorQuizAction();
         allow list, create, delete: if portalAdmin();
         allow update: if portalAdmin() && (
           !(resource.data.phase == 'question' && request.resource.data.phase == 'closed'

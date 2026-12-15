@@ -84,7 +84,7 @@ function verifyFolder_(id,c){
  if(f.trashed||f.driveId||f.mimeType!=='application/vnd.google-apps.folder'||!exactReaders(perms_(id),c.ownerEmail,[]))throw Error('Pasta precisa ser privada do docente.');
 }
 function pdfMeta_(id,folder){
- const f=Drive.Files.get(id,{fields:'id,mimeType,trashed,parents,size,driveId,appProperties'});
+ const f=Drive.Files.get(id,{fields:'id,mimeType,trashed,parents,size,driveId,appProperties,isAppAuthorized'});
  if(f.trashed||f.driveId||f.mimeType!=='application/pdf'||!f.parents?.includes(folder)||!Number.isFinite(Number(f.size))||Number(f.size)<=0)throw Error('Arquivo não corresponde ao PDF autorizado.');
  return f;
 }
@@ -153,6 +153,36 @@ function uploadDelivery(form){
   }finally{lock.releaseLock()}
  }catch(e){return {confirmed:false,message:'Não foi possível confirmar a entrega. Confira o prazo, o arquivo e o histórico; se persistir, procure o docente.'}}
 }
+
+// Only the authorized Drive owner can receive the scoped Picker token, and only
+// while confirming an existing course draft. No selection publishes or shares a file.
+function coursePickerDraft_(token,raw){
+ const c=config_(),who=identify_(c,token),p=portal_(c,token);admin_(c,token,who);
+ if(p.courseLessonsEnabled!==true||p.courseVerifyEnabled!==true||c.coursePickerEnabled!==true||typeof raw!=='string'||raw.length>2000)throw Error('Closed');
+ const v=JSON.parse(raw);
+ if(v.term!==c.term||!validKey(v.lessonId)||!validKey(v.scope)||(v.scope!=='TODAS'&&!c.classIds.includes(v.scope))||!Number.isInteger(v.revision)||v.revision<1)throw Error('Invalid');
+ const d=get_(c,token,['portalV2CourseOffers',c.term,'drafts',v.scope+':'+v.lessonId]);
+ if(!d||d.revision!==v.revision||d.term!==c.term||d.scope!==v.scope||d.lessonId!==v.lessonId||!validKey(d.pdfId))throw Error('Draft changed');
+ return {c,id:d.pdfId};
+}
+function getCoursePicker(token,raw){
+ try{
+  const {c}=coursePickerDraft_(token,raw);
+  if(!/^\d{6,20}$/.test(String(c.pickerProjectNumber||''))||!/^AIza[A-Za-z0-9_-]{30,50}$/.test(c.pickerDeveloperKey||''))throw Error('Missing settings');
+  verifyFolder_(c.courseFolderId,c);
+  return {projectNumber:String(c.pickerProjectNumber),developerKey:c.pickerDeveloperKey,folderId:c.courseFolderId,token:ScriptApp.getOAuthToken()};
+ }catch(_){return null}
+}
+function confirmCoursePicker(token,raw,id){
+ try{
+  const d=coursePickerDraft_(token,raw);
+  if(id!==d.id)return false;
+  verifyFolder_(d.c.courseFolderId,d.c);
+  const m=pdfMeta_(id,d.c.courseFolderId);
+  return m.isAppAuthorized===true&&exactReaders(perms_(id),d.c.ownerEmail,[]);
+ }catch(_){return false}
+}
+
 function publishCourse(token,raw){
  let stage='autorização';
  try{

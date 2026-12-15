@@ -13,7 +13,7 @@ try{
  await env.withSecurityRulesDisabled(async c=>{
   const d=c.firestore(),b=writeBatch(d);
   b.set(doc(d,'admins','admin'),{active:true});
-  b.set(doc(d,'portalV2Config','current'),{enabled:true,presentationsEnabled:true,peerDeliveryEnabled:true,activeTerm:'2026.2',classIds:['c1','c2']});
+  b.set(doc(d,'portalV2Config','current'),{enabled:true,presentationsEnabled:true,peerDeliveryEnabled:true,peerPrivateViewerEnabled:true,activeTerm:'2026.2',classIds:['c1','c2']});
   for(const cl of ['c1','c2'])b.set(doc(d,'portalV2Classes',cl),{term:'2026.2',status:'active',rosterRevision:0});
   for(const u of [...roster,'outside']){
    const cl=u==='outside'?'c2':'c1';
@@ -37,6 +37,8 @@ try{
  await assertFails(setDoc(path(admin,'peerAccessReceipts','current'),{kind:'open',generation:1}));
  await assertFails(updateDoc(path(admin,'peerState','current'),{phase:'open',accessVerified:true,openedAt:serverTimestamp()}));
  await env.withSecurityRulesDisabled(async c=>setDoc(path(c.firestore(),'peerAccessReceipts','current'),{kind:'open',generation:1,rosterRevision:0,deadline,verifiedAt:Timestamp.now()}));
+ await assertFails(updateDoc(path(admin,'peerState','current'),{phase:'open',accessVerified:true,openedAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(path(c.firestore(),'peerAccessReceipts','current'),{deliveryMode:'private-viewer'}));
  await assertSucceeds(updateDoc(path(admin,'peerState','current'),{phase:'open',accessVerified:true,openedAt:serverTimestamp()}));
  await assertSucceeds(getDoc(path(u1,'submissions','t1')));
  await assertFails(getDoc(path(u1,'submissions','t4')));

@@ -49,6 +49,28 @@ try{
  await assertSucceeds(getDoc(cls(dbMonitor,'c1')));
  await assertFails(getDoc(live(dbMonitor)));
  await assertFails(getDocs(collection(dbMonitor,'portalV2Classes','c1','eligibleEmails')));
+ // Monitoria de quiz tem flag separada e não dá acesso a banco ou respostas.
+ const grant=async (scopes,active=true)=>env.withSecurityRulesDisabled(async c=>updateDoc(cls(c.firestore(),'c1','roles','monitor'),{scopes,active}));
+ const flag=async value=>env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'portalV2Config','current'),{quizMonitorEnabled:value}));
+ await grant(['quiz']);await assertFails(getDoc(live(dbMonitor)));
+ await flag(true);await assertSucceeds(getDoc(live(dbMonitor)));
+ await assertFails(getDoc(live(dbMonitor,'c2')));
+ await assertFails(getDoc(cls(dbMonitor,'c1','quizRuns','r1')));
+ await assertFails(getDocs(collection(dbMonitor,'portalV2Classes','c1','quizRuns','r1','rounds','s001','answers')));
+ await assertFails(getDoc(cls(dbMonitor,'c1','histories','a','quiz','r1')));
+ await assertFails(getDocs(collection(dbMonitor,'portalV2Activities')));
+ await assertFails(updateDoc(live(dbMonitor),{seconds:630,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{phase:'result',aggregate:{answered:1},updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{phase:'closed',closeMode:'monitor',correct:0,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{phase:'closed',closeMode:'teacher',updatedAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(live(c.firestore()),{seconds:90}));
+ await assertSucceeds(updateDoc(live(dbMonitor),{seconds:120,updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{seconds:121,updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(live(dbMonitor),{phase:'closed',closeMode:'monitor',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(live(dbMonitor),{phase:'question',updatedAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(live(c.firestore()),{phase:'question',seconds:600,closeMode:'',openedAt:Timestamp.fromMillis(Date.now()-1000)}));
+ await grant(['quiz'],false);await assertFails(getDoc(live(dbMonitor)));
+ await grant(['presentations']);await flag(false);
  // An otherwise valid enrollment or role must not bypass the active class list.
  await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'portalV2Config','current'),{classIds:['c2']}));
  await assertFails(getDoc(live(dbA)));

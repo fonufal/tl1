@@ -15,7 +15,7 @@ const fake=String.raw`
  const row={id:'atividade',name:'Trabalho fictício',mode:'individual',kind:'delivery',published:true,format:'pdf',seconds:180,ratingSeconds:30,peer:false,scope:['a','b'],date:'2027-05-10',instructions:'Entregar o PDF.'};
  let own=null;
  export const watchAuth=cb=>queueMicrotask(()=>cb({uid:'ficticio'}));
- export const presentationContext=async()=>({admin,classes,config:{activeTerm:'demonstracao'},activeClassId:admin?null:'a',roles:{}});
+ export const presentationContext=async()=>({admin,classes,config:{activeTerm:'demonstracao',peerPrivateViewerEnabled:true},activeClassId:admin?null:'a',roles:{}});
  export const activities=async()=>[row];
  export const topics=async()=>[{id:'tema',label:'Tema fictício',taken:true,position:0}];
  export const ownClaim=async()=>({topicId:'tema'});
@@ -27,11 +27,17 @@ const fake=String.raw`
   return own;
  }
 `;
+const peerFake=String.raw`
+ const saved=()=>JSON.parse(sessionStorage.getItem('peer-scores')||'{}');
+ const items=()=>[{id:'pdf',submission:{destination:'drive',format:'pdf',link:'https://drive.google.com/file/d/PRIVADO/view'}},{id:'video',submission:{destination:'external',format:'link',link:'https://youtu.be/abcdefghijk'}}].map(r=>{const score=saved()[r.id];return {...r,score:score?{...score,submittedAt:{toDate:()=>new Date(score.submittedAt)}}:undefined}});
+ export async function ownPeers(){const scores=saved();return {state:{phase:'open'},activity:{name:'Trabalho fictício',instructions:'Critérios de avaliação'},delivered:true,active:true,assignment:{targets:['pdf','video']},items:items(),progress:{given:Object.keys(scores).length,required:2,complete:Object.keys(scores).length===2}}}
+ export async function scorePeer(c,a,t,grade,note){const scores=saved();scores[t]={grade,note,submittedAt:'2026-12-15T15:00:00Z'};sessionStorage.setItem('peer-scores',JSON.stringify(scores));return scores[t]}
+`;
 const mime={'.js':'text/javascript','.mjs':'text/javascript','.html':'text/html','.css':'text/css'};
 const server=createServer(async(req,res)=>{
  try{
   const p=new URL(req.url,'http://127.0.0.1').pathname,f=resolve(root,'.'+p);assert.ok(f.startsWith(root+sep));
-  const body=f.endsWith('/presentation-firebase.js')?fake:f.endsWith('/peer-store.mjs')?'export {};':f.endsWith('/files-bridge.mjs')?'export async function openPrivateFiles(){throw Error("Serviço não habilitado na fixture")}':await readFile(f);
+  const body=f.endsWith('/presentation-firebase.js')?fake:f.endsWith('/peer-store.mjs')?peerFake:f.endsWith('/files-bridge.mjs')?'export async function openPrivateFiles(action,data){window.__tl1FileAction={action,data}}':await readFile(f);
   res.writeHead(200,{'Content-Type':mime[extname(f)]||'application/octet-stream'}).end(body);
  }catch{res.writeHead(404).end();}
 });
@@ -74,6 +80,28 @@ try{
  await phone.getByRole('button',{name:'Registrar entrega ↗',exact:true}).click();
  await phone.getByText('O portal registrou a referência; o arquivo permanece no SIGAA.',{exact:true}).waitFor();
  console.log('Apresentações: TODAS padrão, cópia A/B, PDF Drive restrito e recibo SIGAA (adaptador sintético).');
+
+ await phone.goto(url+'#peer/a/atividade');
+ await phone.getByRole('button',{name:'Abrir PDF privado ↗',exact:true}).waitFor();
+ assert.equal(await phone.locator('a[href*="drive.google.com/file"]').count(),0);
+ await phone.getByRole('button',{name:'Abrir PDF privado ↗',exact:true}).click();
+ await phone.waitForFunction(()=>window.__tl1FileAction?.action==='peer-view');
+ assert.deepEqual(await phone.evaluate(()=>window.__tl1FileAction.data),{classId:'a',activityId:'atividade',topicId:'pdf'});
+ assert.equal(await phone.getByRole('link',{name:'Abrir material externo ↗'}).getAttribute('referrerpolicy'),'no-referrer');
+ await phone.locator('#peer-score-0 [name=grade]').fill('8.5');
+ await phone.locator('#peer-score-0 [name=note]').fill('Comentário fictício');
+ phone.once('dialog',d=>d.accept());
+ await phone.locator('#peer-score-0 button[type=submit]').click();
+ await phone.getByText('Avaliação registrada — 8.5 / 10',{exact:true}).waitFor();
+ await phone.getByText('Seu comentário: Comentário fictício',{exact:true}).waitFor();
+ assert.equal(await phone.locator('#peer-score-0').count(),0);
+ await phone.reload();
+ await phone.getByText('Avaliação registrada — 8.5 / 10',{exact:true}).waitFor();
+ await phone.getByText('Seu comentário: Comentário fictício',{exact:true}).waitFor();
+ await phone.getByText(/Registro confirmado no servidor/).waitFor();
+ await phone.getByText('1 / 2 avaliações concluídas',{exact:true}).waitFor();
+ console.log('Pares: PDF sem link Drive, ação protegida, link externo sem referenciador e recibo persistente com nota e comentário (fixture).');
+
 }finally{
  if(browser)await browser.close();
  if(server.listening)await new Promise(r=>server.close(r));

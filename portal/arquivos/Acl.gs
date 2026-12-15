@@ -11,7 +11,7 @@ function aclToken_(c,cleanupOnly=false){
   const response=UrlFetchApp.fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(c.apiKey),{method:'post',payload:{grant_type:'refresh_token',refresh_token:refresh},muteHttpExceptions:true,followRedirects:false});
   if(response.getResponseCode()!==200)throw Error('Autenticação do diário indisponível.');
   const d=JSON.parse(response.getContentText());
-  if(d.user_id!==uid||d.project_id!==c.projectId||typeof d.id_token!=='string')throw Error('Identidade inválida.');
+  if(d.user_id!==uid||typeof d.id_token!=='string')throw Error('Identidade inválida.');
   token=d.id_token;
  }
  const claims=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(token.split('.')[1])).getDataAsString());

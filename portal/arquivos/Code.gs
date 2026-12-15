@@ -275,7 +275,7 @@ function peerPdfContext_(c,token,who,p,cls,act,topic){
 function readPeerPdf(token,cls,act,topic){
  try{
   const c=config_(),who=identify_(c,token),d=peerPdfContext_(c,token,who,portal_(c,token),cls,act,topic);
-  const response=UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(d.id)+'?alt=media',{headers:{Authorization:'Bearer '+aclToken_(c)},muteHttpExceptions:true,followRedirects:false});
+  const response=UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(d.id)+'?alt=media',{headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},muteHttpExceptions:true,followRedirects:false});
   if(response.getResponseCode()!==200)throw Error('File unavailable');
   const bytes=response.getBlob().getBytes();
   if(!pdfSignature(bytes)||hash_(bytes)!==d.hash)throw Error('File changed');

@@ -13,3 +13,6 @@ Teste puro: `node --test portal/atendimento/tests/slots.test.mjs`. Testes reais 
 
 
 Banco docente de 15/12: 9 pacotes, 55 questões distintas, 57 etapas, fontes por questão; 04 derivada da seção Américas de 03.pdf, não deck independente. Arquivo ZIP privado na pasta TL1/05_Portal_e_Ferramentas, nome `TL1_EM_QUESTAO_pacotes_privados_2026-12-15.zip`, verificado no Drive com ACL somente proprietário. Inclui JSON único `TL1_EM_QUESTAO_banco_docente.json`, nove JSON v1 individuais e LEIA-ME. Importador conjunto no candidato valida todo o lote antes de escrita, grava rascunhos TODAS, IDs determinísticos por conteúdo, evita repetição e permite retomada; não publica/ativa. Validar no emulador e, após auditoria pedagógica, importar privadamente por sessão docente, conferir 9 rascunhos e não aprovar automaticamente. Nunca gravar pacote/gabarito em GitHub público. Nenhuma importação Firebase realizada nesta conversa.
+
+
+Revisão 15/12: configure `primaryCalendarId` real no piloto; deve diferir do calendário de teste. Estado de notificação gravado no evento: pending, sending, sent, uncertain. Instalar trigger do proprietário `retryPendingNotices_` após homologação; não reenviar estados ambíguos sem conferência. MailApp não comprova entrega. Não foi imposto limite de uma reserva futura, não autorizado. Testar falhas, recuperação, Meet e encerramento do serviço paralelo.

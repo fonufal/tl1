@@ -79,7 +79,7 @@ async function renderClass(){
  const cls=selected(),req=++epoch;if(!cls)return;
  $('portal-status').textContent='';
  $('home').querySelector('.student-context').textContent=['TEORIA LINGUÍSTICA 1',cls.term,cls.label].filter(Boolean).join(' / ');
- $('student-greeting').textContent=cls.name?'Olá, '+cls.name+'!':current.admin?'Olá, professor!':'Olá!';
+ $('student-greeting').textContent=cls.name?'Olá, '+cls.name.trim().split(/\s+/)[0]+'!':current.admin?'Olá, professor!':'Olá!';
  $('latest-notice').replaceChildren();$('notices').replaceChildren();
  const list=$('course-items');list.replaceChildren();
  for(const item of Array.isArray(cls.courseLinks)?cls.courseLinks.slice(0,40):[]){
@@ -115,7 +115,7 @@ function clearPrivate(){
  ++epoch;current=null;$('private').hidden=true;$('landing').hidden=false;
  for(const id of ['latest-notice','notices','course-items','student-greeting','class-choice','notice-scope','teacher-modules','roster-class','course-lessons','course-admin'])$(id).replaceChildren();
  $('home').querySelector('.student-context').textContent='';
- $('course-support').textContent='';$('notice-form').reset();$('roster-form').reset();$('roster-status').textContent='';$('write-roster').disabled=true;
+ $('course-support').textContent='';refreshBooking();$('notice-form').reset();$('roster-form').reset();$('roster-status').textContent='';$('write-roster').disabled=true;
 }
 watchAuth(async u=>{
  const op=++authEpoch;clearPrivate();
@@ -286,5 +286,5 @@ function rosterPanel(){
 rosterPanel();
 
 function refreshBooking(){const b=$('booking-open'),s=$('booking-status');if(!b||!s)return;const cfg=current?.config,url=cfg?.bookingUrl;const ok=current?.isStudent===true&&cfg?.bookingEnabled===true&&typeof url==='string'&&/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url);b.disabled=!ok;s.textContent=ok?'Selecione o formato e um horário livre. O acesso usa sua sessão atual.':'Agendamento ainda não disponível para esta conta ou oferta.'}
-$('booking-open')?.addEventListener('click',async()=>{const b=$('booking-open');b.disabled=true;try{const fresh=await context();const url=fresh.config?.bookingUrl;if(!fresh.isStudent||fresh.config.bookingEnabled!==true||typeof url!=='string'||!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)||!auth.currentUser)throw Error('Agendamento não autorizado.');const token=await auth.currentUser.getIdToken(true);const form=document.createElement('form');form.method='POST';form.action=url;const x=document.createElement('input');x.type='hidden';x.name='token';x.value=token;form.append(x);document.body.append(form);form.submit();form.remove();}catch(_){$('booking-status').textContent='Não foi possível confirmar a sessão. Volte ao início e tente novamente.';refreshBooking()}});
+$('booking-open')?.addEventListener('click',async()=>{const b=$('booking-open');b.disabled=true;try{const fresh=await context();const url=fresh.config?.bookingUrl;if(!fresh.isStudent||fresh.config.bookingEnabled!==true||typeof url!=='string'||!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)||!auth.currentUser)throw Error('Agendamento não autorizado.');const actor=auth.currentUser.uid;const token=await auth.currentUser.getIdToken(true);if(auth.currentUser?.uid!==actor||fresh.uid!==actor)throw Error('A sessão mudou.');const form=document.createElement('form');form.method='POST';form.action=url;const x=document.createElement('input');x.type='hidden';x.name='token';x.value=token;form.append(x);document.body.append(form);form.submit();form.remove();}catch(_){refreshBooking();$('booking-status').textContent='Não foi possível confirmar a sessão. Volte ao início e tente novamente.'}});
 window.addEventListener('hashchange',refreshBooking);watchAuth(()=>setTimeout(refreshBooking,1000));

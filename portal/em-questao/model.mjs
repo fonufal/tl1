@@ -7,6 +7,12 @@ export const escapeHtml=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<'
 
 export function validatePackage(pkg){
  const steps=validateActivity(pkg);
+ const open=new Map();
+ for(const [i,s] of pkg.steps.entries()){
+  if(s.type==='hypothesis'){if(open.has(s.questionId))throw Error('Hipótese repetida sem reconsideração: etapa '+(i+1));open.set(s.questionId,i);}
+  if(s.type==='reconsider'){const start=open.get(s.questionId);if(start===undefined||!pkg.steps.slice(start+1,i).some(x=>x.type==='evidence'))throw Error('Reconsideração exige hipótese da mesma questão e evidência intermediária: etapa '+(i+1));open.delete(s.questionId);}
+ }
+ if(open.size)throw Error('Toda hipótese deve ter reconsideração após evidência.');
  if(new TextEncoder().encode(JSON.stringify(pkg)).length>150000)throw Error('O pacote excede 150 kB.');
  if(new TextEncoder().encode(JSON.stringify(steps)).length>400000)throw Error('As etapas excedem o limite seguro.');
  if(pkg.steps.some(s=>s.confidence!=null&&typeof s.confidence!=='boolean'))throw Error('Confiança deve ser verdadeira ou falsa.');
@@ -30,10 +36,11 @@ export function pairedSafe(before,after,bRows,aRows){
  const result=paired(before,after,bRows,aRows);
  if(!result)return null;
  // The initial hypothesis deliberately has no on-screen answer key or right/wrong score.
- if(before.type==='hypothesis'||after.type==='hypothesis'){
+ if(after.type==='hypothesis')return null;
+ if(before.type==='hypothesis'){
   const choices=new Map(aRows.map(a=>[a.uid,a.choice]));
   const common=bRows.filter(b=>choices.has(b.uid));
-  return {n:common.length,unchanged:common.filter(b=>choices.get(b.uid)===b.choice).length,changed:common.filter(b=>choices.get(b.uid)!==b.choice).length};
+  return {...result,changed:common.filter(b=>choices.get(b.uid)!==b.choice).length,hypothesisComparison:true};
  }
  return result;
 }
@@ -71,8 +78,9 @@ export function controllerWork(live, deadlineEnabled, now){
 
 export function validateBatch(raw){
  if(!raw||raw.format!=='tl1-em-questao-batch-v1'||raw.scope!=='TODAS'||!Number.isInteger(raw.defaultSeconds)||raw.defaultSeconds<10||raw.defaultSeconds>600||!Array.isArray(raw.activities)||raw.activities.length<1||raw.activities.length>50||new TextEncoder().encode(JSON.stringify(raw)).length>750000)throw Error('Pacote de atividades inválido.');
- const titles=new Set();for(const p of raw.activities){validatePackage(p);const k=p.title.trim().toLocaleLowerCase('pt-BR');if(titles.has(k))throw Error('Títulos duplicados no lote.');titles.add(k)}return raw;
+ const titles=new Set();for(const p of raw.activities){validatePackage(p);const k=normalizedActivityTitle(p.title);if(titles.has(k))throw Error('Títulos duplicados no lote.');titles.add(k)}return raw;
 }
+export const normalizedActivityTitle=v=>String(v??'').trim().normalize('NFKC').toLocaleLowerCase('pt-BR');
 export function canonicalBatchValue(v){
  if(Array.isArray(v))return '['+v.map(canonicalBatchValue).join(',')+']';
  if(v&&typeof v==='object')return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonicalBatchValue(v[k])).join(',')+'}';

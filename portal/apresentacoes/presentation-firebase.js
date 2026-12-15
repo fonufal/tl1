@@ -152,7 +152,8 @@ export const loadPresentation=(c,mode='current')=>read(live(c,mode));
 export async function prepareSession(c,a,{random=Math.random}={}){
  const aa=await read(base(c,a)),rows=await getDocsFromServer(under(c,a,'reservations')).then(records);
  if(!aa?.published||aa.kind!=='oral')throw Error('Publique uma atividade presencial antes de abrir a sessão.');
- const order=shuffled(rows.filter(r=>r.status==='active').map(r=>({topicId:r.id,topic:r.topic,name:r.ownerName})),random);
+ const activeRows=rows.filter(r=>r.status==='active');
+ const order=shuffled(await Promise.all(activeRows.map(async r=>{const m=await read(member(c,r.owner));return {topicId:r.id,topic:r.topic,name:m?.name||r.ownerName||'Estudante'};})),random);
  if(!order.length)throw Error('Nenhuma reserva confirmada.');
  const enrollment=await getDocsFromServer(collection(db,'portalV2Classes',safe(c),'eligibleEmails'));
  const expected=enrollment.docs.filter(x=>x.data().active===true).length;

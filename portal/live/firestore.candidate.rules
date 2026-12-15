@@ -533,6 +533,9 @@ service cloud.firestore {
         ));
       allow delete: if false;
     }
+    match /portalV2ActivityTitles/{titleHash} {
+      allow read, write: if portalAdmin();
+    }
     match /portalV2Activities/{activityId} {
       allow read, write: if portalAdmin();
     }
@@ -571,15 +574,22 @@ service cloud.firestore {
           && getAfter(portalMembership(classId, request.auth.uid)).data.email == email
         );
       }
+      function portalMemberName(classId) {
+        let roster = get(portalEnrollment(classId)).data.get('name','');
+        let google = request.auth.token.get('name','');
+        return roster is string && roster.size() > 0 ? roster :
+          (google is string && google.size() > 0 && google.size() <= 120 ? google : 'Estudante');
+      }
       match /members/{uid} {
         allow get: if portalAdmin() || (googleUser() && uid == request.auth.uid);
-        allow list, update, delete: if portalAdmin();
+        allow list, delete: if portalAdmin();
+        allow update: if portalAdmin() || (portalMember(classId) && uid == request.auth.uid && resource.data.get('name','') == '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']) && request.resource.data.name == portalMemberName(classId));
         allow create: if portalAdmin() || (
           googleUser() && request.auth.token.email is string && uid == request.auth.uid && portalAssignedTo(classId)
           && request.resource.data.keys().hasOnly(['email','name','boundAt'])
           && request.resource.data.email == portalEmail()
           && get(portalEnrollment(classId)).data.active == true
-          && get(portalEnrollment(classId)).data.get('name','') == request.resource.data.name
+          && portalMemberName(classId) == request.resource.data.name
           && getAfter(portalEnrollment(classId)).data.uid == uid
           && request.resource.data.boundAt == request.time
         );

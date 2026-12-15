@@ -17,7 +17,7 @@ export function activityInput(x){
  if(!str(x.name,180)||!str(x.instructions,6000)||!['oral','delivery'].includes(x.kind)||!['individual','group'].includes(x.mode)||!['pdf','link','both'].includes(x.format)||!bounded(x.seconds,60,1800)||!bounded(x.ratingSeconds,10,300)||!Array.isArray(x.topics)||x.topics.length<1||x.topics.length>180||x.topics.some(t=>!str(t,500)))throw Error('Preencha todos os campos e informe de 1 a 180 tópicos.');
  const topics=x.topics.map(t=>t.trim());
  if(new Set(topics.map(t=>t.normalize('NFKC').toLocaleLowerCase('pt-BR'))).size!==topics.length)throw Error('Remova tópicos duplicados.');
- if(x.date&&!/^\d{4}-\d{2}-\d{2}$/.test(x.date))throw Error('Data inválida.');
+ if(x.date&&(!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!Number.isFinite(Date.parse(x.date+'T00:00:00Z'))||new Date(x.date+'T00:00:00Z').toISOString().slice(0,10)!==x.date))throw Error('Data civil inválida.');
  if(x.kind==='delivery'&&(!Number.isFinite(x.deadlineMillis)||x.deadlineMillis<=0))throw Error('Informe o prazo de entrega.');
  return {name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
 }

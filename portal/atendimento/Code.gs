@@ -6,7 +6,7 @@ function cfg_(){
  if(!raw)throw Error('Agendamento indisponível.');
  const c=JSON.parse(raw);
  if(c.enabled!==true||!c.projectId||!c.firebaseApiKey||!c.calendarId||!Array.isArray(c.conflictCalendarIds)||!c.conflictCalendarIds.length||!c.term||!c.ownerEmail||!c.room||typeof c.pilot!=='boolean'||!/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(c.meetUrl||''))throw Error('Agendamento indisponível.');
- if(c.pilot&&(!/^piloto-[a-z0-9-]+$/.test(c.term)||c.calendarId==='primary'||!Array.isArray(c.testEmails)||c.testEmails.length!==2))throw Error('Piloto sem isolamento.');
+ if(c.pilot&&(!/^piloto-[a-z0-9-]+$/.test(c.term)||c.calendarId==='primary'||!c.primaryCalendarId||c.calendarId===c.primaryCalendarId||!Array.isArray(c.testEmails)||c.testEmails.length!==2||new Set(c.testEmails.map(x=>String(x).trim().toLowerCase())).size!==2))throw Error('Piloto sem isolamento.');
  if(!c.pilot&&!/^\d{4}\.[12]$/.test(c.term))throw Error('Oferta inválida.');
  bookingSlots(c,Date.now());return c;
 }
@@ -66,7 +66,7 @@ function mine_(c,who){
 }
 function receipt_(e){
  const mode=e.extendedProperties.private.tl1Mode;
- return {id:e.id,start:e.start.dateTime,end:e.end.dateTime,mode,location:mode==='virtual'?e.extendedProperties.private.tl1Meet:e.location};
+ return {id:e.id,start:e.start.dateTime,end:e.end.dateTime,mode,location:mode==='virtual'?e.extendedProperties.private.tl1Meet:e.location,ownerNotification:e.extendedProperties.private.tl1Notice||'unknown',ownerNotified:e.extendedProperties.private.tl1Notice==='sent'};
 }
 function error_(){return HtmlService.createHtmlOutput('<html lang="pt-BR"><meta name="viewport" content="width=device-width,initial-scale=1"><p>Agendamento indisponível ou sessão expirada. Volte ao Portal TL1.</p></html>').setTitle('Atendimento | TL1')}
 function doGet(){return error_()}
@@ -86,23 +86,18 @@ function reserve(token,start,mode,requestId){
  const lock=LockService.getScriptLock();if(!lock.tryLock(20000))throw Error('Agenda ocupada. Tente novamente.');
  try{
   const who=identify_(c,token),id='tl1'+hash_(who.owner+'\n'+requestId),old=mine_(c,who).find(x=>x.id===id);
-  if(old){if(Date.parse(old.start.dateTime)!==Date.parse(start)||old.extendedProperties.private.tl1Mode!==mode)throw Error('Solicitação já utilizada.');return receipt_(old)}
+  if(old){if(Date.parse(old.start.dateTime)!==Date.parse(start)||old.extendedProperties.private.tl1Mode!==mode)throw Error('Solicitação já utilizada.');return receipt_(notifyOwner_(c,old))}
   const slot=exactSlot(c,Date.now(),start);if(!slot||!slotAvailable(slot,busy_(c,[slot])))throw Error('Horário indisponível. Atualize a agenda.');
   const virtual=mode==='virtual',where=virtual?c.meetUrl:c.room;
   const event={id,summary:(c.pilot?'[PILOTO] ':'')+'Atendimento TL1 — '+(virtual?'virtual':'presencial'),description:'Atendimento individual de Teoria Linguística 1. Duração máxima: 15 minutos.'+(virtual?'\nSala virtual: '+where:''),
    location:where,start:{dateTime:slot.start,timeZone:'America/Maceio'},end:{dateTime:slot.end,timeZone:'America/Maceio'},visibility:'private',transparency:'opaque',attendees:[{email:who.email}],guestsCanInviteOthers:false,guestsCanModify:false,guestsCanSeeOtherGuests:false,
    reminders:{useDefault:false,overrides:[{method:'popup',minutes:10},{method:'email',minutes:10}]},
-   extendedProperties:{private:{tl1Owner:who.owner,tl1Term:c.term,tl1Mode:mode,tl1Meet:virtual?where:''}}};
+   extendedProperties:{private:{tl1Owner:who.owner,tl1Term:c.term,tl1Mode:mode,tl1Meet:virtual?where:'',tl1Notice:'pending'}}};
   let saved;
   try{saved=Calendar.Events.insert(event,c.calendarId,{sendUpdates:'all'});}
   catch(_){const found=mine_(c,who).find(x=>x.id===id);if(!found)throw Error('Reserva ainda não confirmada. Atualize a agenda e repita a mesma solicitação.');saved=found;}
   if(saved.id!==id||saved.extendedProperties?.private?.tl1Owner!==who.owner)throw Error('Reserva não confirmada.');
-  // Calendar invitation is the student's notification. Owner email is best-effort;
-  // Calendar event persists even if this independent delivery is unavailable.
-  let ownerNotified=true;
-  try{MailApp.sendEmail(c.ownerEmail,(c.pilot?'[PILOTO] ':'')+'Novo atendimento TL1',Utilities.formatDate(new Date(slot.start),'America/Maceio','dd/MM/yyyy HH:mm')+' — '+mode+'\nEstudante: '+who.email+'\n'+where);}
-  catch(_){ownerNotified=false}
-  return {...receipt_(saved),ownerNotified};
+  return receipt_(notifyOwner_(c,saved));
  }finally{lock.releaseLock()}
 }
 function cancelBooking(token,eventId){
@@ -110,5 +105,26 @@ function cancelBooking(token,eventId){
  try{const who=identify_(c,token),e=mine_(c,who).find(x=>x.id===eventId);if(!e||Date.parse(e.start.dateTime)<=Date.now())throw Error('Agendamento indisponível para cancelamento.');
  Calendar.Events.remove(c.calendarId,e.id,{sendUpdates:'all'});
  return {cancelled:true};
+ }finally{lock.releaseLock()}
+}
+
+function patchNotice_(c,event,state){
+ const props={...event.extendedProperties.private,tl1Notice:state};
+ return Calendar.Events.patch({extendedProperties:{private:props}},c.calendarId,event.id,{sendUpdates:'none'});
+}
+function notifyOwner_(c,e){
+ if(e.extendedProperties.private.tl1Notice!=='pending')return e;
+ try{if(MailApp.getRemainingDailyQuota()<1)return e;}catch(_){return e}
+ let marked;try{marked=patchNotice_(c,e,'sending');}catch(_){return e;}
+ try{MailApp.sendEmail(c.ownerEmail,(c.pilot?'[PILOTO] ':'')+'Novo atendimento TL1',
+ Utilities.formatDate(new Date(e.start.dateTime),'America/Maceio','dd/MM/yyyy HH:mm')+' — '+e.extendedProperties.private.tl1Mode);}
+ catch(_){try{return patchNotice_(c,marked,'uncertain')}catch(_2){return marked}}
+ try{return patchNotice_(c,marked,'sent')}catch(_){return marked}
+}
+function retryPendingNotices_(){
+ const c=cfg_(),lock=LockService.getScriptLock();if(!lock.tryLock(1000))return;
+ try{
+  const rows=Calendar.Events.list(c.calendarId,{privateExtendedProperty:['tl1Notice=pending'],timeMin:new Date().toISOString(),showDeleted:false,maxResults:30}).items||[];
+  for(const e of rows)if(e.extendedProperties?.private?.tl1Term===c.term&&e.extendedProperties.private.tl1Notice==='pending'&&e.extendedProperties.private.tl1Owner)notifyOwner_(c,e);
  }finally{lock.releaseLock()}
 }

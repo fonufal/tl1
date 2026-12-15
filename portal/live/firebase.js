@@ -21,6 +21,11 @@ const user=()=>{if(!auth.currentUser)throw Error('Faça login.');return auth.cur
 export const watchAuth=callback=>onAuthStateChanged(auth,callback);
 export const login=()=>{const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});return signInWithPopup(auth,provider)};
 export const logout=()=>signOut(auth);
+export function resolvedMemberName(rosterName,googleName){
+ if(typeof rosterName==='string'&&rosterName.length)return rosterName;
+ if(typeof googleName==='string'&&googleName.length>0&&googleName.length<=120)return googleName;
+ return 'Estudante';
+}
 export async function context(){
  const u=user(), token=await u.getIdTokenResult(true), email=normalizeEmail(token.claims.email);
  if(!email||u.emailVerified!==true||token.claims.email_verified!==true||token.signInProvider!=='google.com')throw Error('Use uma conta Google verificada.');
@@ -63,8 +68,8 @@ export async function context(){
     if(me.exists()&&(me.data().email!==email||en.data().uid!==u.uid))throw noAccess();
     if(!me.exists()){
      tx.update(er,{uid:u.uid,boundAt:serverTimestamp()});
-     tx.set(mr,{name:en.data().name??'',email,boundAt:serverTimestamp()});
-    }
+     tx.set(mr,{name:resolvedMemberName(en.data().name,token.claims.name),email,boundAt:serverTimestamp()});
+    }else if(!me.data().name){tx.update(mr,{name:resolvedMemberName(en.data().name,token.claims.name)});}
    });
    const [confirmed,c,en]=await Promise.all([getDocFromServer(mr),getDocFromServer(cls(id)),getDocFromServer(er)]);
    if(!c.exists()||c.data().term!==term||!activeClass(c.data())||confirmed.data()?.email!==email||en.data()?.uid!==u.uid)throw noAccess();

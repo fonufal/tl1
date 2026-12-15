@@ -1,7 +1,7 @@
 // Private ACL worker. Every externally callable entry authenticates Firebase first.
 // Service OAuth is used ONLY for authorization reads and the two private journal collections.
-function aclToken_(c){
- if(c.aclWorkerEnabled!==true)throw Error('Gestão de permissões não homologada.');
+function aclToken_(c,cleanupOnly=false){
+ if(!cleanupOnly&&c.aclWorkerEnabled!==true)throw Error('Gestão de permissões não homologada.');
  return ScriptApp.getOAuthToken();
 }
 function aclPath_(c,id){if(!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Invalid file');return ['portalV2Offers',c.term,'fileAcl',id]}
@@ -21,7 +21,9 @@ function currentMonitors_(c,owner,cls,act,strict=true){
  const configured=[...new Set((c.reviewersByActivity?.[cls+'|'+act]||[]).map(aclEmail_))].filter(x=>x!==c.ownerEmail.toLowerCase());
  if(configured.length>10||configured.some(x=>!pilotReader_(c,x))){if(strict)throw Error('Monitor fora do ambiente autorizado.');return [];}
  if(!configured.length)return [];
- const root=['portalV2Classes',cls],roles=list_(c,owner,[...root,'roles']),specific=list_(c,owner,[...root,'presentationRoles']);
+ const root=['portalV2Classes',cls],cl=get_(c,owner,root);
+ if(!c.classIds.includes(cls)||cl?.term!==c.term||(cl.status??'active')!=='active'){if(strict)throw Error('Turma sem atividade vigente.');return [];}
+ const roles=list_(c,owner,[...root,'roles']),specific=list_(c,owner,[...root,'presentationRoles']);
  return configured.map(email=>{
   const matches=roles.filter(x=>x.email===email&&x.active===true&&x.role==='monitor'&&Array.isArray(x.scopes)&&x.scopes.includes('presentations')&&specific.some(y=>y.id===x.id&&y.active===true&&Array.isArray(y.activityIds)&&y.activityIds.includes(act)));
   if(matches.length!==1){if(strict)throw Error('Monitor sem papel vigente nesta atividade.');return null;}
@@ -122,13 +124,21 @@ function aclCourseReaders_(c,owner,classes,strict=true){
 }
 function aclDesired_(c,owner,row,portal){
  const b=row.binding,teacher=c.ownerEmail.toLowerCase(),now=Date.now();
+ // Closing either service or portal must still revoke all managed grants,
+ // without needing access to the old roster or any active class.
+ if(!portal){
+  if(b.kind==='slides')return {base:[teacher],desired:[]};
+  if(b.kind==='delivery')return {base:[teacher,b.author],desired:[]};
+  throw Error('Invalid journal binding');
+ }
  if(b.kind==='slides'){
   const actual=b.classes.filter(cls=>get_(c,owner,['portalV2Classes',cls,'courseLessons',b.lessonId])?.pdfId===row.fileId);
   // During publication a bounded intent allows granting before metadata commit. If abandoned, expire/revoke.
   const classes=portal?.courseLessonsEnabled===true?(actual.length?actual:(Date.parse(row.intentUntil)>now?b.classes:[])):[];
   return {base:[teacher],desired:aclCourseReaders_(c,owner,classes,false).map(e=>aclLease_(e,'slides',aclWeek_(now)))};
  }
- if(b.kind!=='delivery'||!c.classIds.includes(b.cls))throw Error('Invalid journal binding');
+ if(b.kind!=='delivery')throw Error('Invalid journal binding');
+ if(!c.classIds.includes(b.cls))return {base:[teacher,b.author],desired:[]};
  const root=['portalV2Classes',b.cls,'presentationActivities',b.act],activity=get_(c,owner,root),state=get_(c,owner,[...root,'peerState','current']),sub=get_(c,owner,[...root,'submissions',b.topic]);
  const base=[teacher,b.author]; // preserve legitimate author/teacher access; author reader for teacher-owned uploads is baseline.
  const desired=[];
@@ -150,9 +160,9 @@ function aclDesired_(c,owner,row,portal){
 // A time-driven owner-only trigger. Read one bounded page and resume by key; no student data in logs.
 // Do not install until IAM, quotas, expiration and isolated revocation tests have passed.
 function reconcileFileAcl_(){
- const c=config_(),owner=aclToken_(c),lock=LockService.getScriptLock();if(!lock.tryLock(1000))return;
+ const c=config_(true),owner=aclToken_(c,true),lock=LockService.getScriptLock();if(!lock.tryLock(1000))return;
  try{
-  const props=PropertiesService.getScriptProperties(),cursorKey='TL1_ACL_CURSOR_'+c.term,token=props.getProperty(cursorKey)||'',portal=aclPortalActive_(c,owner);
+  const props=PropertiesService.getScriptProperties(),cursorKey='TL1_ACL_CURSOR_'+c.term,token=props.getProperty(cursorKey)||'',portal=c.enabled===true&&c.aclWorkerEnabled===true?aclPortalActive_(c,owner):null;
   const url=base_(c)+'/portalV2Offers/'+encodeURIComponent(c.term)+'/fileAcl?pageSize=5'+(token?'&pageToken='+encodeURIComponent(token):'');
   const page=request_(url,owner);
   for(const doc of page.documents||[]){

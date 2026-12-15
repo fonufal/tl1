@@ -217,3 +217,61 @@ test('Atendimento: exige agenda criada e confirmada e não permite ampliar o esc
  assert.equal(run().calendarId,pilotFixture.calendarId);
  for(const [overrides,marker] of [[{calendarAccess:'broad'}],[{conflictCalendarIds:[pilotFixture.calendarId,'other']}],[{},'different@group.calendar.google.com'],[{pilot:false,term:'2026.2',externalConflictsPolicy:undefined}]])assert.throws(()=>run(overrides,marker));
 });
+
+
+// Exercise the deployed Apps Script QR code, not just the generic browser model.
+function qrServiceFixture(){
+ const source=['portal/frequencia/service/AttendanceCore.gs','portal/frequencia/service/Code.gs'].map(p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8')).join('\n');
+ const term='piloto-20261215',cls=term+'-a',other=term+'-b',uid='student',email='student@example.test';
+ let now=Date.parse('2026-12-15T20:10:00Z'),writes=[],rollbacks=0,commits=0;
+ class Clock extends Date{static now(){return now}}
+ const c={pilot:true,term,projectId:'demo-fixture',classIds:[cls,other],testEmails:[email,'other@example.test'],ownerEmail:'teacher@example.test'};
+ const name=(...p)=>'projects/'+c.projectId+'/databases/(default)/documents/'+p.join('/');
+ const p=['portalV2Classes',cls],data=new Map(),put=(path,value)=>data.set(name(...path),value);
+ const cfg={enabled:true,attendanceCandidate:true,attendanceAutoEnabled:true,activeTerm:term,pilotOnly:true,classIds:c.classIds,pilotUntil:'2026-12-15T22:00:00Z'};
+ put(['portalV2Config','current'],cfg);put(['portalV2Offers',term,'emailAssignments',email],{active:true,classId:cls});
+ put(p,{term,status:'active'});put([...p,'eligibleEmails',email],{active:true,uid});put([...p,'members',uid],{email});
+ const windows={};for(const phase of ['start','end']){const wid='2026-12-15-'+phase;windows[phase]={date:'2026-12-15',phase,opensAt:phase==='start'?'2026-12-15T20:00:00Z':'2026-12-15T21:00:00Z',closesAt:phase==='start'?'2026-12-15T20:20:00Z':'2026-12-15T21:20:00Z',cancelled:false,locationId:'loc'};put([...p,'attendanceSchedule',wid],windows[phase])}
+ put([...p,'locations','loc'],{latitude:-9.6,longitude:-35.7,accuracy:5,radius:50});
+ let failCommit=false;
+ const adapter={
+  request:(url,token,body)=>{
+   assert.equal(token,'fixture-owner-oauth');
+   if(url.endsWith(':beginTransaction'))return {transaction:'fixture-tx'};
+   if(url.endsWith(':rollback')){rollbacks++;return {}}
+   if(!url.endsWith(':commit'))throw Error('Unexpected');
+   assert.equal(body.transaction,'fixture-tx');assert.equal(body.writes.length,2);
+   if(failCommit)throw Error('commit failed');
+   for(const w of body.writes){assert.equal(w.currentDocument.exists,false);if(data.has(w.update.name))throw Error('exists');assert.ok(w.updateTransforms.length===1)}
+   commits++;writes.push(...body.writes);
+   for(const w of body.writes)data.set(w.update.name,Object.fromEntries(Object.entries(w.update.fields).map(([k,v])=>[k,v.integerValue!==undefined?Number(v.integerValue):v.stringValue??v.booleanValue])));
+   return {commitTime:new Date(now).toISOString(),writeResults:[{},{}]};
+  },
+  read:(config,token,tx,paths)=>{assert.equal(tx,'fixture-tx');return paths.map(path=>data.get(path)??null)}
+ };
+ const fn=new Function('Date','ScriptApp','adapter',source+'\nrequest_=adapter.request;read_=adapter.read;return mark_;')(Clock,{getOAuthToken:()=>'fixture-owner-oauth'},adapter);
+ const who={uid,email},point={latitude:-9.6,longitude:-35.7,accuracy:5};
+ return {cfg,c,who,point,windows,put,p,mark:(phase,position=point)=>fn(c,who,phase,position),setNow:t=>now=Date.parse(t),commits:()=>commits,rollbacks:()=>rollbacks,writes:()=>writes,fail:()=>failCommit=true};
+}
+test('QR Apps Script: duas etapas independentes, recibos atômicos e idempotência, sem persistir GPS',()=>{
+ const f=qrServiceFixture();assert.equal(f.mark('start'),'confirmed');assert.equal(f.mark('start'),'confirmed');
+ assert.equal(f.commits(),1);assert.equal(f.mark('end'),'closed');
+ f.setNow('2026-12-15T21:10:00Z');assert.equal(f.mark('end'),'confirmed');assert.equal(f.commits(),2);
+ const writes=f.writes();assert.equal(writes.length,4);
+ assert.ok(writes.every(x=>!JSON.stringify(x).match(/latitude|longitude|accuracy|35\.7|9\.6/)));
+ assert.ok(writes.some(x=>x.update.name.endsWith('2026-12-15-start')));assert.ok(writes.some(x=>x.update.name.endsWith('2026-12-15-end')));
+});
+test('QR Apps Script: fecha quando vínculo, flags, prazo ou escopo divergem',()=>{
+ for(const change of [f=>f.cfg.attendanceAutoEnabled=false,f=>f.cfg.classIds=[...f.cfg.classIds,'unexpected'],f=>f.cfg.pilotUntil='2026-12-15T19:00:00Z',f=>f.put([...f.p,'eligibleEmails',f.who.email],{active:false,uid:f.who.uid}),f=>f.put([...f.p,'members',f.who.uid],{email:'different@example.test'})]){
+  const f=qrServiceFixture();change(f);assert.throws(()=>f.mark('start'));assert.equal(f.commits(),0);assert.equal(f.rollbacks(),1);
+ }
+});
+test('QR Apps Script: não sobrescreve falta administrativa; GPS incerto ou fora não grava',()=>{
+ const f=qrServiceFixture();assert.equal(f.mark('start',{...f.point,accuracy:100}),'uncertain');
+ assert.equal(f.mark('start',{latitude:0,longitude:0,accuracy:1}),'outside');
+ f.put([...f.p,'histories',f.who.uid,'attendance','2026-12-15-start'],{state:'absent',origin:'admin',version:2});
+ assert.equal(f.mark('start'),'review');assert.equal(f.commits(),0);
+});
+test('QR Apps Script: falha de commit nunca produz confirmação',()=>{
+ const f=qrServiceFixture();f.fail();assert.throws(()=>f.mark('start'));assert.equal(f.commits(),0);assert.equal(f.rollbacks(),1);
+});

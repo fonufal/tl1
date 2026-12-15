@@ -182,7 +182,7 @@ function publishCourse(token,raw){
    if(!readers.size||c.pilot&&[...readers].some(x=>!c.testEmails.map(s=>s.toLowerCase()).includes(x)))throw Error('Invalid roster');
    readers.delete(c.ownerEmail.toLowerCase());
    stage='diário privado';const owner=aclToken_(c),binding={kind:'slides',lessonId:v.lessonId,classes:indices.map(i=>ids[i]).sort()};
-   const journal=aclRecord_(c,owner,draft.pdfId,binding);journal.intentUntil=new Date(Date.now()+3600000).toISOString();aclPersist_(c,owner,journal);
+   const journal=aclRecord_(c,owner,draft.pdfId,binding);journal.publicationVerifiedAt='';journal.intentUntil=new Date(Date.now()+600000).toISOString();aclPersist_(c,owner,journal);
    const desired=[...readers].sort().map(e=>aclLease_(e,'slides',aclWeek_(Date.now())));
    stage='vínculos vigentes';const activeReaders=aclCourseReaders_(c,owner,binding.classes);
    if(aclStable_(activeReaders)!==aclStable_([...readers].sort()))throw Error('Vínculo alterado');
@@ -196,7 +196,7 @@ function publishCourse(token,raw){
    if(aclStable_(aclCourseReaders_(c,owner,binding.classes))!==aclStable_([...readers].sort())||!exactReaders(perms_(draft.pdfId),c.ownerEmail,[...readers]))throw Error('ACL changed');
    journal.publication={lessonId:v.lessonId,scope:v.scope,draftRevision:v.revision,rosterRevisions:Object.fromEntries(classRevisions.map(x=>[x.id,x.revision]))};journal.publicationVerifiedAt=new Date().toISOString();aclPersist_(c,owner,journal);
    const check=get_(c,owner,aclPath_(c,draft.pdfId));
-   if(!check||check.publication?.draftRevision!==v.revision||check.publication?.scope!==v.scope||check.publicationVerifiedAt!==journal.publicationVerifiedAt)throw Error('No receipt');
+   if(!check||check.publication?.draftRevision!==v.revision||check.publication?.scope!==v.scope||Date.parse(check.publicationVerifiedAt)!==Date.parse(journal.publicationVerifiedAt))throw Error('No receipt');
    return {confirmed:true,receiptOnly:true,message:'Permissões conferidas. Volte ao Portal TL1, reabra o rascunho e finalize a publicação com o recibo verificado.'};
   }finally{lock.releaseLock()}
  }catch(_){return {confirmed:false,message:'Conferência não concluída na etapa: '+stage+'. Confira a configuração e o rascunho antes de repetir.'}}

@@ -1,8 +1,7 @@
 export const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyB4Zeu95A1A-9bSOI2y1VF9I5SUJVetbgE",
-  authDomain: "tl1-apresentacoes.firebaseapp.com",
-  projectId: "tl1-apresentacoes",
-  storageBucket: "tl1-apresentacoes.firebasestorage.app",
-  messagingSenderId: "16616310885",
-  appId: "1:16616310885:web:b6835da833eeb104b65e8c"
+  "apiKey": "AIzaSyC4co_E4xPO9-7NmhSdGx6JS_p7LHVgUkI",
+  "appId": "1:123970011670:web:b0ce1ad643ca189ebeab37",
+  "authDomain": "tl1-homologacao-fonufal.firebaseapp.com",
+  "messagingSenderId": "123970011670",
+  "projectId": "tl1-homologacao-fonufal"
 };

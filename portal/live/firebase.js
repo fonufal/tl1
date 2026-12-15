@@ -257,6 +257,7 @@ export async function addRoster(classId,raw,onProgress){
    tx.set(rosterIndex(term,row.email),{classId,active:true,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
    audit(tx,term,ctx.uid,row.email,state==='index'?'index':'add',null,classId);
   }
+  if(results.some(r=>r.state!=='same'))tx.update(cls(classId),{rosterRevision:(actual.data().rosterRevision??0)+1});
   return {added:results.filter(r=>r.state==='add').length,indexed:results.filter(r=>r.state==='index').length,unchanged:results.filter(r=>r.state==='same').length};
  }),onProgress);
 }
@@ -302,14 +303,14 @@ export async function manageRoster(classId,email,change){
    if(source.active!==true)return;
    tx.update(refs.source,{active:false,revokedAt:serverTimestamp(),revokedBy:ctx.uid});
    if(!index||index.classId===classId)tx.set(refs.index,{classId,active:false,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
-   audit(tx,term,ctx.uid,exact,'revoke',classId,null);return;
+   audit(tx,term,ctx.uid,exact,'revoke',classId,null);tx.update(cls(classId),{rosterRevision:(sourceClass.data().rosterRevision??0)+1});return;
   }
   if(other.length||(index?.active===true&&index.classId!==classId))throw Error('Endereço vinculado a outra turma. Revise o conflito antes de prosseguir.');
   if(action==='reactivate'){
    if(source.active===true&&index?.active===true)return;
    tx.update(refs.source,{active:true,reinstatedAt:serverTimestamp(),reinstatedBy:ctx.uid});
    tx.set(refs.index,{classId,active:true,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
-   audit(tx,term,ctx.uid,exact,'reactivate',null,classId);return;
+   audit(tx,term,ctx.uid,exact,'reactivate',null,classId);tx.update(cls(classId),{rosterRevision:(sourceClass.data().rosterRevision??0)+1});return;
   }
   if(source.active!==true||target?.active===true)throw Error('Não há uma origem ativa inequívoca.');
   const uid=source.uid??'';
@@ -325,6 +326,7 @@ export async function manageRoster(classId,email,change){
   tx.set(refs.target,{name:source.name||target?.name||'',registration:source.registration||target?.registration||'',active:true,uid,transferredFrom:classId,transferredAt:serverTimestamp(),transferredBy:ctx.uid},{merge:true});
   tx.set(refs.index,{classId:to,active:true,updatedAt:serverTimestamp(),updatedBy:ctx.uid});
   audit(tx,term,ctx.uid,exact,'transfer',classId,to);
+  tx.update(cls(classId),{rosterRevision:(sourceClass.data().rosterRevision??0)+1});tx.update(cls(to),{rosterRevision:(targetClass.data().rosterRevision??0)+1});
  });
  return true;
 }

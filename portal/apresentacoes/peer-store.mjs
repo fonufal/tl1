@@ -14,7 +14,7 @@ async function gate(c,admin=false){
  return p;
 }
 export async function preparePeers(c,a){
- const p=await gate(c,true),activity=await read(ref(c,a)),k=activity?.peerReviewCount;
+ const p=await gate(c,true),[activity,classBefore]=await Promise.all([read(ref(c,a)),read(doc(db,'portalV2Classes',c))]),k=activity?.peerReviewCount;
  if(!activity?.published||activity.kind!=='delivery'||activity.mode!=='individual'||!Number.isInteger(k)||k<1||!activity.peerDeadline||Date.now()<activity.deadline?.toMillis()||Date.now()>=activity.peerDeadline.toMillis())throw Error('Aguarde o fim do prazo de entrega e confira o prazo de avaliação.');
  const [rows,en]=await Promise.all([deliveryRows(c,a),list(collection(db,'portalV2Classes',c,'eligibleEmails'))]);
  const active=new Set(en.filter(x=>x.active===true&&x.uid).map(x=>x.uid));
@@ -23,7 +23,8 @@ export async function preparePeers(c,a){
  const assignments=allocatePeers(items.map(r=>({uid:r.reservation.owner,topicId:r.reservation.id})),k);
  await runTransaction(db,async tx=>{
   if(auth.currentUser?.uid!==p.uid)throw Error('Sessão alterada.');
-  const [act,old]=await Promise.all([tx.get(ref(c,a)),tx.get(state(c,a))]);
+  const [act,old,currentClass]=await Promise.all([tx.get(ref(c,a)),tx.get(state(c,a)),tx.get(doc(db,'portalV2Classes',c))]);
+  if((currentClass.data()?.rosterRevision??0)!==(classBefore?.rosterRevision??0))throw Error('A lista da turma mudou. Atualize antes de distribuir.');
   if(old.exists()||act.data()?.locked||act.data()?.peerReviewCount!==k||act.data()?.deadline?.toMillis()!==activity.deadline.toMillis()||act.data()?.peerDeadline?.toMillis()!==activity.peerDeadline.toMillis())throw Error('Configuração alterada ou distribuição já existente.');
   // Submissions are immutable and server deadline has passed; one atomic allocation.
   tx.set(state(c,a),{phase:'prepared',required:k,participants:assignments.length,preparedAt:serverTimestamp()});
@@ -62,7 +63,7 @@ export async function scorePeer(c,a,t,grade,note=''){
  return confirmed;
 }
 export async function peerOffice(c,a){
- const p=await gate(c,true),[s,activity,rows,en,members]=await Promise.all([read(state(c,a)),read(ref(c,a)),deliveryRows(c,a),list(collection(db,'portalV2Classes',c,'eligibleEmails')),list(collection(db,'portalV2Classes',c,'members'))]);
+ const p=await gate(c,true),classBefore=await read(doc(db,'portalV2Classes',c)),[s,activity,rows,en,members]=await Promise.all([read(state(c,a)),read(ref(c,a)),deliveryRows(c,a),list(collection(db,'portalV2Classes',c,'eligibleEmails')),list(collection(db,'portalV2Classes',c,'members'))]);
  if(!activity?.peerReviewCount)throw Error('Atividade sem avaliação por pares.');
  const roster=en.filter(x=>x.active===true),names=new Map(members.map(x=>[x.id,x.name]));
  const namesByUid=new Map(roster.filter(x=>x.uid).map(x=>[x.uid,x.name||names.get(x.uid)||x.id]));
@@ -75,7 +76,7 @@ export async function peerOffice(c,a){
  const assigned=completed.map((x,i)=>({...x,delivered:true,assigned:true,released:!!histories[i],active:namesByUid.has(x.uid),name:namesByUid.get(x.uid)||names.get(x.uid)||'Estudante desvinculado',topic:deliveryByUid.get(x.uid)?.reservation.topic||'',material:deliveryByUid.get(x.uid)?.submission?.link||''}));
  const unassigned=roster.filter(x=>!registered.has(x.uid)).map(x=>({uid:x.uid||null,name:x.name||names.get(x.uid)||x.id,topic:deliveryByUid.get(x.uid)?.reservation.topic||'',material:deliveryByUid.get(x.uid)?.submission?.link||'',delivered:!!deliveryByUid.get(x.uid),assigned:false,active:true,released:false,given:0,required:activity.peerReviewCount,received:0,expected:activity.peerReviewCount,mean:null,complete:false}));
  if(auth.currentUser?.uid!==p.uid)throw Error('Sessão alterada.');
- return {state:s,rows:[...assigned,...unassigned],pending:pendingPeerReviews(assignments,by).map(x=>({...x,reviewerName:namesByUid.get(x.reviewer)||names.get(x.reviewer)||'Estudante desvinculado',authorName:namesByUid.get(x.author)||names.get(x.author)||'Estudante desvinculado'}))};
+ return {state:s,rosterRevision:classBefore?.rosterRevision??0,rows:[...assigned,...unassigned],pending:pendingPeerReviews(assignments,by).map(x=>({...x,reviewerName:namesByUid.get(x.reviewer)||names.get(x.reviewer)||'Estudante desvinculado',authorName:namesByUid.get(x.author)||names.get(x.author)||'Estudante desvinculado'}))};
 }
 export async function closePeers(c,a){
  const p=await gate(c,true);
@@ -89,7 +90,8 @@ export async function releasePeers(c,a){
  const eligible=office.rows.filter(r=>r.assigned&&r.active&&r.complete&&r.mean!==null&&!r.released);
  if(!eligible.length)throw Error('Nenhum resultado completo. Trate pendências antes de liberar.');
  await runTransaction(db,async tx=>{
-  const s=await tx.get(state(c,a));
+  const [s,currentClass]=await Promise.all([tx.get(state(c,a)),tx.get(doc(db,'portalV2Classes',c))]);
+  if((currentClass.data()?.rosterRevision??0)!==office.rosterRevision)throw Error('A lista da turma mudou. Atualize.');
   if(auth.currentUser?.uid!==p.uid||s.data()?.phase!=='closed'||!office.state.closedAt||!s.data().closedAt?.isEqual(office.state.closedAt))throw Error('O fechamento mudou. Atualize e recalcule os resultados.');
   const histories=await Promise.all(eligible.map(r=>tx.get(doc(db,'portalV2Classes',c,'histories',r.uid,'presentations',a))));
   const fresh=eligible.filter((r,i)=>!histories[i].exists());

@@ -508,6 +508,15 @@ service cloud.firestore {
       allow get: if googleUser() && id == 'current';
       allow list, write: if portalAdmin();
     }
+    // Service-only ACL journal; no client writes or student reads. IAM worker is separate.
+    match /portalV2Offers/{term}/fileAcl/{id} {
+      allow get,list: if portalAdmin();
+      allow write: if false;
+    }
+    match /portalV2Offers/{term}/fileAclJobs/{id} {
+      allow get,list: if portalAdmin();
+      allow write: if false;
+    }
     match /portalV2Offers/{term}/rosterAudit/{id} {
       allow get,list: if portalAdmin();
       allow create: if portalAdmin() && term == portalConfigData().get('activeTerm','')

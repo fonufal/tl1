@@ -99,7 +99,7 @@ function aclReconcile_(c,owner,row,desired,base,{maxChanges=20,allowAdd=true}={}
    if(changes>=maxChanges)return {done:false};
   }
   row.grants[key]={email:x.email,kind:x.kind,expiresAt:x.expiresAt,state:'intent',permissionId:''};save();
-  const created=invalidate();Drive.Permissions.create({type:'user',role:'reader',emailAddress:x.email,expirationTime:x.expiresAt},row.fileId,{sendNotificationEmail:false,fields:'id,type,role,emailAddress,expirationTime'});
+  invalidate();const created=Drive.Permissions.create({type:'user',role:'reader',emailAddress:x.email,expirationTime:x.expiresAt},row.fileId,{sendNotificationEmail:false,fields:'id,type,role,emailAddress,expirationTime'});
   const p2=aclPermission_(perms_(row.fileId),x.email);
   const rec=row.grants[key];rec.permissionId=created.id;
   if(!aclSameLease_(p2,rec))throw Error('Permissão temporária não confirmada.');

@@ -42,15 +42,14 @@ function name_(c,parts){
  return 'projects/'+c.projectId+'/databases/(default)/documents/'+parts.join('/');
 }
 function authService_(c){
- const props=PropertiesService.getScriptProperties();
- const email=props.getProperty('TL1_ATTENDANCE_SERVICE_EMAIL'),password=props.getProperty('TL1_ATTENDANCE_SERVICE_PASSWORD');
- if(!email||!password)throw Error('Service unavailable');
- const r=UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(c.apiKey),{method:'post',contentType:'application/json',payload:JSON.stringify({email,password,returnSecureToken:true}),muteHttpExceptions:true,followRedirects:false});
+ const refresh=PropertiesService.getScriptProperties().getProperty('TL1_ATTENDANCE_FIREBASE_REFRESH_TOKEN');
+ if(!refresh)throw Error('Service unavailable');
+ const r=UrlFetchApp.fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(c.apiKey),{method:'post',payload:{grant_type:'refresh_token',refresh_token:refresh},muteHttpExceptions:true,followRedirects:false});
  if(r.getResponseCode()!==200)throw Error('Service unavailable');
- const b=JSON.parse(r.getContentText()),token=b.idToken;
- if(b.localId!=='tl1-attendance-service-v1'||typeof token!=='string'||token.split('.').length!==3)throw Error('Service unavailable');
+ const b=JSON.parse(r.getContentText()),token=b.id_token;
+ if(b.user_id!=='tl1-attendance-service-v1'||typeof token!=='string'||token.split('.').length!==3)throw Error('Service unavailable');
  const cl=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(token.split('.')[1])).getDataAsString());
- if(cl.aud!==c.projectId||cl.iss!=='https://securetoken.google.com/'+c.projectId||cl.sub!==b.localId||cl.firebase?.sign_in_provider!=='password')throw Error('Service unavailable');
+ if(cl.aud!==c.projectId||cl.iss!=='https://securetoken.google.com/'+c.projectId||cl.sub!==b.user_id||cl.firebase?.sign_in_provider!=='custom'||cl.tl1_attendance_service!==true||!(cl.exp>Date.now()/1000+60))throw Error('Service unavailable');
  return token;
 }
 function read_(c,token,paths){

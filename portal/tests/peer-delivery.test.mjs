@@ -38,3 +38,11 @@ test('estados de entrega, participação e liberação são distintos',()=>{
  assert.equal(peerResultStatus(base),'Atividade cumprida · resultado disponível');
  assert.equal(peerResultStatus({...base,released:true}),'Resultado liberado');
 });
+
+test('contrato canônico de Drive e Docs',()=>{
+ assert.equal(externalDeliveryLink('https://drive.google.com/open?id=abc123'),'https://drive.google.com/file/d/abc123/view');
+ assert.equal(externalDeliveryLink('https://drive.google.com/file/d/abc123'),'https://drive.google.com/file/d/abc123/view');
+ assert.equal(externalDeliveryLink('https://docs.google.com/document/d/abc123/edit?usp=sharing'),'https://docs.google.com/document/d/abc123/edit');
+ assert.throws(()=>externalDeliveryLink('https://drive.google.com/drive/folders/abc123'));
+ assert.throws(()=>externalDeliveryLink('https://sigaa.sig.ufal.br/sigaa/'));
+});

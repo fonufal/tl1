@@ -24,18 +24,18 @@ export function activityInput(x){
  return {commonDelivery:peerDelivery&&topics.length===0,peerReviewCount,peerDeadlineMillis:peerReviewCount?x.peerDeadlineMillis:null,name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
 }
 export function restrictedLink(input,format='link'){
- let url;
- try{url=new URL(input.trim());}catch{throw Error('Informe um endereço HTTPS do Drive institucional ou do SIGAA.');}
- const host=url.hostname.toLowerCase();
- if(url.protocol!=='https:'||url.username||url.password||url.port||input.length>2048||!['drive.google.com','docs.google.com','sigaa.sig.ufal.br','sigaa.ufal.br'].includes(host))throw Error('Use somente link HTTPS do Drive ou SIGAA, com acesso restrito.');
- if(format==='pdf'){
-  const id=host==='drive.google.com'?(url.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{1,160})(?:\/(?:view|preview|edit))?\/?$/)?.[1]??(url.pathname==='/open'?url.searchParams.get('id'):null)):null;
-  if(!id||!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Para PDF, use o link privado do arquivo no Drive, ou registre uma entrega já feita no SIGAA.');
-  // Save only the canonical identifier; URL sharing parameters are not authorization.
+ let u;try{u=new URL(String(input).trim())}catch{throw Error('Informe o endereço HTTPS do arquivo.')}
+ if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>2048)throw Error('Informe um endereço HTTPS de arquivo.');
+ if(u.hostname==='drive.google.com'){
+  const id=u.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{1,160})(?:\/(?:view|preview|edit))?\/?$/)?.[1]??(u.pathname==='/open'?u.searchParams.get('id'):null);
+  if(!id||!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Compartilhe o arquivo, não a pasta.');
   return 'https://drive.google.com/file/d/'+id+'/view';
  }
- if(host==='drive.google.com'&&!/^\/(?:file\/d\/[A-Za-z0-9_-]+(?:\/.*)?|open)$/.test(url.pathname))throw Error('Compartilhe o arquivo, não a pasta.');
- return url.href;
+ if(format==='link'&&u.hostname==='docs.google.com'){
+  const m=u.pathname.match(/^\/(document|presentation|spreadsheets)\/d\/([A-Za-z0-9_-]{1,160})(?:\/(?:edit|view|preview|present))?\/?$/);
+  if(m)return 'https://docs.google.com/'+m[1]+'/d/'+m[2]+'/edit';
+ }
+ throw Error('Use o arquivo do Drive ou Docs; entregas no SIGAA usam referência separada.');
 }
 export function voteSummary(votes,expected){
  const scores=votes.filter(v=>validGrade(v.score)).map(v=>v.score);
@@ -61,6 +61,7 @@ export function externalDeliveryLink(input){
   if(!v||!/^[A-Za-z0-9_-]{11}$/.test(v))throw Error('Informe o endereço de um vídeo do YouTube.');
   return 'https://www.youtube.com/watch?v='+v;
  }
- if(u.hostname==='drive.google.com'||u.hostname==='docs.google.com')return restrictedLink(u.href,'link');
+ if(['drive.google.com','docs.google.com'].includes(u.hostname))return restrictedLink(u.href,'link');
+ if(['sigaa.sig.ufal.br','sigaa.ufal.br'].includes(u.hostname))throw Error('A referência SIGAA não é um arquivo acessível aos colegas.');
  return u.href;
 }

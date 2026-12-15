@@ -90,7 +90,7 @@ export async function releasePeers(c,a){
  if(!eligible.length)throw Error('Nenhum resultado completo. Trate pendências antes de liberar.');
  await runTransaction(db,async tx=>{
   const s=await tx.get(state(c,a));
-  if(auth.currentUser?.uid!==p.uid||s.data()?.phase!=='closed')throw Error('Estado alterado.');
+  if(auth.currentUser?.uid!==p.uid||s.data()?.phase!=='closed'||!office.state.closedAt||!s.data().closedAt?.isEqual(office.state.closedAt))throw Error('O fechamento mudou. Atualize e recalcule os resultados.');
   const histories=await Promise.all(eligible.map(r=>tx.get(doc(db,'portalV2Classes',c,'histories',r.uid,'presentations',a))));
   const fresh=eligible.filter((r,i)=>!histories[i].exists());
   if(!fresh.length)throw Error('Os resultados completos já foram liberados; trate as pendências separadamente.');

@@ -104,9 +104,11 @@ export async function submit(c,a,t,input){
  if(input.destination==='sigaa'){
   if(!input.reference?.trim()||input.reference.length>240)throw Error('Informe a referência da entrega privada já realizada no SIGAA.');
  }else if(input.confirmRestricted!==true)throw Error('Confirme que o material pode ser acessado pelos avaliadores autorizados.');
- const dest=input.destination==='sigaa'?'sigaa':input.destination==='external'?'external':'drive';
+ let dest=input.destination==='sigaa'?'sigaa':input.destination==='external'?'external':'drive';
  if(dest==='external'&&input.format!=='link')throw Error('Links externos usam o formato link.');
- const docData={destination:dest,format:input.format,link:dest==='drive'?restrictedLink(input.link,input.format):dest==='external'?externalDeliveryLink(input.link):'',reference:dest==='sigaa'?input.reference.trim():'',submittedBy:self().uid,submittedAt:serverTimestamp()};
+ const link=dest==='drive'?restrictedLink(input.link,input.format):dest==='external'?externalDeliveryLink(input.link):'';
+ if(dest==='external'&&/^https:\/\/(drive|docs)\.google\.com\//.test(link))dest='drive';
+ const docData={destination:dest,format:input.format,link,reference:dest==='sigaa'?input.reference.trim():'',submittedBy:self().uid,submittedAt:serverTimestamp()};
  if(!['pdf','link'].includes(input.format))throw Error('Informe o formato da entrega.');
  const ref=base(c,a,'submissions',safe(t));
  await runTransaction(db,async tx=>{const s=await tx.get(ref);if(s.exists())throw Error('Entrega já registrada. Solicite revisão ao professor.');tx.set(ref,docData);});

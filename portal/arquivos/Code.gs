@@ -208,9 +208,9 @@ function doPost(e){
 }
 
 function peerFileId_(link){
- const m=String(link||'').match(/^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{1,160})\/view(?:\?[^#]*)?$/);
+ const m=String(link||'').match(/^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{1,160})\/view$/);
  if(m)return m[1];
- const n=String(link||'').match(/^https:\/\/docs\.google\.com\/(?:document|presentation|spreadsheets)\/d\/([A-Za-z0-9_-]{1,160})(?:\/[^?]*)?(?:\?[^#]*)?$/);
+ const n=String(link||'').match(/^https:\/\/docs\.google\.com\/(?:document|presentation|spreadsheets)\/d\/([A-Za-z0-9_-]{1,160})\/edit$/);
  return n?.[1]||null;
 }
 function peerAccessPlan_(c,token,cls,act){
@@ -249,7 +249,7 @@ function preparePeerAccess(token,cls,act,confirmExternal){
     const link=String(item.link||''),id=peerFileId_(link);
     if(!/^https:\/\/[A-Za-z0-9.-]+\.[A-Za-z0-9-]+\/[^ ]*$/.test(link))throw Error('Invalid link');
     if(!id){
-     if(/^https:\/\/(?:drive|docs)\.google\.com\//.test(link))throw Error('Use o endereço canônico do arquivo.');
+     if(/^https:\/\/(?:(?:drive|docs)\.google\.com|sigaa\.sig\.ufal\.br|sigaa\.ufal\.br)\//.test(link))throw Error('Use o endereço canônico do arquivo.');
      continue; // teacher confirmed accessibility; never fetch arbitrary external URLs.
     }
     if(used.has(id))throw Error('Arquivo repetido');used.add(id);

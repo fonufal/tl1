@@ -51,6 +51,9 @@ function aclPersist_(c,owner,row){aclSave_(c,owner,aclPath_(c,row.fileId),row)}
 function aclReconcile_(c,owner,row,desired,base,{maxChanges=20,allowAdd=true}={}){
  const rows=perms_(row.fileId),map=new Map(desired.map(x=>[x.email,x])),baseline=new Set(base);
  let changes=0;const save=()=>aclPersist_(c,owner,row);
+ // Before changing any slide grant, invalidate the prior publication receipt.
+ const invalidate=()=>{if(row.binding.kind==='slides'&&row.publicationVerifiedAt){row.publicationVerifiedAt='';save()}};
+ if(!allowAdd)invalidate();
  const live=email=>aclPermission_(rows,email);
  for(const [key,rec] of Object.entries(row.grants)){
   if(key!==key_(rec.email))throw Error('Journal mismatch');
@@ -68,7 +71,7 @@ function aclReconcile_(c,owner,row,desired,base,{maxChanges=20,allowAdd=true}={}
   if(!wanted||Date.parse(wanted.expiresAt)<Date.now()||Date.parse(wanted.expiresAt)!==Date.parse(rec.expiresAt)&&wanted.kind==='peer'){
    if(changes>=maxChanges)return {done:false};
    // Only managed, matching, expiring reader permissions are removed.
-   Drive.Permissions.remove(row.fileId,rec.permissionId);
+   invalidate();Drive.Permissions.remove(row.fileId,rec.permissionId);
    if(aclPermission_(perms_(row.fileId),rec.email))throw Error('Revogação não confirmada.');
    rows.splice(rows.indexOf(p),1);rec.state='revoked';save();changes++;
   }
@@ -91,12 +94,12 @@ function aclReconcile_(c,owner,row,desired,base,{maxChanges=20,allowAdd=true}={}
   if(p){
    if(!old||!aclSameLease_(p,old))throw Error('Permissão não gerida');
    // Renew by revoke/regrant, so the intent always describes a creation with no prior permission.
-   Drive.Permissions.remove(row.fileId,old.permissionId);if(aclPermission_(perms_(row.fileId),x.email))throw Error('Revogação não confirmada.');
+   invalidate();Drive.Permissions.remove(row.fileId,old.permissionId);if(aclPermission_(perms_(row.fileId),x.email))throw Error('Revogação não confirmada.');
    rows.splice(rows.indexOf(p),1);old.state='revoked';save();changes++;
    if(changes>=maxChanges)return {done:false};
   }
   row.grants[key]={email:x.email,kind:x.kind,expiresAt:x.expiresAt,state:'intent',permissionId:''};save();
-  const created=Drive.Permissions.create({type:'user',role:'reader',emailAddress:x.email,expirationTime:x.expiresAt},row.fileId,{sendNotificationEmail:false,fields:'id,type,role,emailAddress,expirationTime'});
+  const created=invalidate();Drive.Permissions.create({type:'user',role:'reader',emailAddress:x.email,expirationTime:x.expiresAt},row.fileId,{sendNotificationEmail:false,fields:'id,type,role,emailAddress,expirationTime'});
   const p2=aclPermission_(perms_(row.fileId),x.email);
   const rec=row.grants[key];rec.permissionId=created.id;
   if(!aclSameLease_(p2,rec))throw Error('Permissão temporária não confirmada.');
@@ -162,7 +165,7 @@ function reconcileFileAcl_(){
    const row=fields_(doc);try{
     const plan=aclDesired_(c,owner,row,portal),r=aclReconcile_(c,owner,row,plan.desired,plan.base,{maxChanges:20,allowAdd:!!portal});
     row.lastStatus=r.done?'reconciled':'pending';aclPersist_(c,owner,row);
-   }catch(_){row.lastStatus='attention';aclPersist_(c,owner,row)}
+   }catch(_){if(row.binding?.kind==='slides')row.publicationVerifiedAt='';row.lastStatus='attention';aclPersist_(c,owner,row)}
   }
   if(page.nextPageToken)props.setProperty(cursorKey,page.nextPageToken);else props.deleteProperty(cursorKey);
  }finally{lock.releaseLock()}

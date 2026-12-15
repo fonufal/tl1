@@ -49,6 +49,15 @@ try{
  await assertSucceeds(getDoc(cls(dbMonitor,'c1')));
  await assertFails(getDoc(live(dbMonitor)));
  await assertFails(getDocs(collection(dbMonitor,'portalV2Classes','c1','eligibleEmails')));
+ // An otherwise valid enrollment or role must not bypass the active class list.
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'portalV2Config','current'),{classIds:['c2']}));
+ await assertFails(getDoc(live(dbA)));
+ await assertFails(getDoc(live(dbProjector)));
+ await assertFails(getDoc(cls(dbMonitor,'c1')));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'portalV2Config','current'),{classIds:['c1','c2']}));
+ await assertSucceeds(getDoc(live(dbA)));
+ await assertSucceeds(getDoc(live(dbProjector)));
+ await assertSucceeds(getDoc(cls(dbMonitor,'c1')));
  await assertFails(getDoc(cls(dbOutside,'c1','eligibleEmails','external@example.test')));
  await assertFails(getDoc(cls(dbA,'c1','eligibleEmails','new@fale.ufal.br')));
  const guestEmail='guest+alias@example.test';
@@ -144,5 +153,7 @@ try{
  });
  await assertSucceeds(getDoc(cls(dbA,'c1','histories','a','quiz','r1')));
  await assertFails(getDoc(live(dbA)));
+ await assertFails(getDoc(live(dbProjector)));
+ await assertFails(getDoc(cls(dbMonitor,'c1')));
  console.log('Testes negativos e positivos do namespace candidato concluídos.');
 }finally{await env.cleanup()}

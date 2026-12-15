@@ -26,3 +26,8 @@
 | A14 | P0 | Corte não efetuado, documentação de 06/12 não cobre os módulos novos. | Reconciliar branches, CI e testes com fixtures, matriz atualizada, backups, promover somente módulos aceitos, verificar bytes e operações nas rotas oficiais, preservar versões legadas e registros. |
 
 **Sequência:** corrigir falhas reproduzíveis e auditar banco privadamente, preparar ambientes/testes automatizados, retomar piloto isolado somente após autorização e sessões existentes, homologar Calendar/Meet e frequência física quando possível, testar acessos e carga, decidir corte. Intervenção pessoal somente quando consentimento OAuth ou teste físico indispensável não puder ser executado com os recursos disponíveis. Não há autorização para publicar agora ou iniciar o DOT nesta auditoria.
+
+
+## Revisão posterior no mesmo dia
+
+O diagnóstico acima permanece como histórico. A [revisão 2](REVISAO_2026-12-15.md) registra correções e testes executados, banco ampliado e limita as pendências de homologação e integração. Não declarar os achados operacionais encerrados apenas pela existência do código.

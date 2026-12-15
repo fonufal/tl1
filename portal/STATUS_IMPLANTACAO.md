@@ -162,3 +162,8 @@ Banco docente de 15/12: 9 pacotes, 55 questões distintas, 57 etapas, fontes por
 ### Auditoria independente de 15/12/2026
 
 [Relatório de achados e critérios de aceite](AUDITORIA_2026-12-15.md). Código e funções puras verificados, rotas públicas consultadas, banco docente privado conferido; não houve autenticação, teste integrado completo, alteração operacional ou retomada do DOT. Parecer não apto para implantação; aplicar critérios antes de corte.
+
+
+### Correções após a auditoria de 15/12
+
+[Revisão, evidências e matriz residual](REVISAO_2026-12-15.md). Candidato 35d9d35a692dba504b93fed69af10a2af49a6c56: correções, serviços QR e arquivos, notificações e testes; 35 verificações JavaScript com serviços simulados aprovadas. Banco revisão 2 privado (9 atividades/69 questões/71 etapas), em rascunho externo. Sem implantação, mudança de flags, lançamento acadêmico ou acionamento do DOT. Aguardar autorização e executar apenas trabalho residual documentado.

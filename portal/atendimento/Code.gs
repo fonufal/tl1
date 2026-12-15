@@ -119,6 +119,12 @@ function mine_(c,who){
  }while(pageToken);
  return out.filter(x=>x.status!=='cancelled'&&x.extendedProperties?.private?.tl1Owner===who.owner&&x.extendedProperties?.private?.tl1Term===c.term);
 }
+function confirmedBooking_(c,who,id,start,mode){
+ const e=Calendar.Events.get(c.calendarId,id),p=e?.extendedProperties?.private;
+ if(!e||e.id!==id||e.status==='cancelled'||p?.tl1Owner!==who.owner||p.tl1Term!==c.term||p.tl1Mode!==mode||e.visibility!=='private'||e.transparency==='transparent'||Date.parse(e.start?.dateTime)!==Date.parse(start)||Date.parse(e.end?.dateTime)!==Date.parse(start)+900000||!(e.attendees||[]).some(x=>String(x.email).toLowerCase()===who.email))throw Error('Reserva não confirmada pelo servidor. Atualize a agenda antes de repetir.');
+ if(mode==='virtual'&&p.tl1Meet!==c.meetUrl)throw Error('Sala virtual não confirmada.');
+ return e;
+}
 function receipt_(e){
  const mode=e.extendedProperties.private.tl1Mode;
  return {id:e.id,start:e.start.dateTime,end:e.end.dateTime,mode,location:mode==='virtual'?e.extendedProperties.private.tl1Meet:e.location,ownerNotification:e.extendedProperties.private.tl1Notice||'unknown',ownerNotified:e.extendedProperties.private.tl1Notice==='sent'};
@@ -141,7 +147,7 @@ function reserve(token,start,mode,requestId){
  const lock=LockService.getScriptLock();if(!lock.tryLock(20000))throw Error('Agenda ocupada. Tente novamente.');
  try{
   const who=identify_(c,token),id='tl1'+hash_(who.owner+'\n'+requestId),old=mine_(c,who).find(x=>x.id===id);
-  if(old){if(Date.parse(old.start.dateTime)!==Date.parse(start)||old.extendedProperties.private.tl1Mode!==mode)throw Error('Solicitação já utilizada.');return receipt_(notifyOwner_(c,old))}
+  if(old){if(Date.parse(old.start.dateTime)!==Date.parse(start)||old.extendedProperties.private.tl1Mode!==mode)throw Error('Solicitação já utilizada.');return receipt_(notifyOwner_(c,confirmedBooking_(c,who,id,start,mode)))}
   const slot=exactSlot(c,Date.now(),start);if(!slot||!slotAvailable(slot,busy_(c,[slot])))throw Error('Horário indisponível. Atualize a agenda.');
   const virtual=mode==='virtual',where=virtual?c.meetUrl:c.room;
   const event={id,summary:(c.pilot?'[PILOTO] ':'')+'Atendimento TL1 — '+(virtual?'virtual':'presencial'),description:'Atendimento individual de Teoria Linguística 1. Duração máxima: 15 minutos.'+(virtual?'\nSala virtual: '+where:''),
@@ -152,13 +158,14 @@ function reserve(token,start,mode,requestId){
   try{saved=Calendar.Events.insert(event,c.calendarId,{sendUpdates:'all'});}
   catch(_){const found=mine_(c,who).find(x=>x.id===id);if(!found)throw Error('Reserva ainda não confirmada. Atualize a agenda e repita a mesma solicitação.');saved=found;}
   if(saved.id!==id||saved.extendedProperties?.private?.tl1Owner!==who.owner)throw Error('Reserva não confirmada.');
-  return receipt_(notifyOwner_(c,saved));
+  return receipt_(notifyOwner_(c,confirmedBooking_(c,who,id,start,mode)));
  }finally{lock.releaseLock()}
 }
 function cancelBooking(token,eventId){
  const c=cfg_(),lock=LockService.getScriptLock();if(!lock.tryLock(20000))throw Error('Agenda ocupada.');
  try{const who=identify_(c,token),e=mine_(c,who).find(x=>x.id===eventId);if(!e||Date.parse(e.start.dateTime)<=Date.now())throw Error('Agendamento indisponível para cancelamento.');
  Calendar.Events.remove(c.calendarId,e.id,{sendUpdates:'all'});
+ if(mine_(c,who).some(x=>x.id===e.id))throw Error('Cancelamento ainda não confirmado. Atualize a agenda.');
  return {cancelled:true};
  }finally{lock.releaseLock()}
 }

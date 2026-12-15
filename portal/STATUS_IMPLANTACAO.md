@@ -157,3 +157,8 @@ Código candidato Apps Script, preview estática e entrada no piloto adicionados
 
 
 Banco docente de 15/12: 9 pacotes, 55 questões distintas, 57 etapas, fontes por questão; 04 derivada da seção Américas de 03.pdf, não deck independente. Arquivo ZIP privado na pasta TL1/05_Portal_e_Ferramentas, nome `TL1_EM_QUESTAO_pacotes_privados_2026-12-15.zip`, verificado no Drive com ACL somente proprietário. Inclui JSON único `TL1_EM_QUESTAO_banco_docente.json`, nove JSON v1 individuais e LEIA-ME. Importador conjunto no candidato valida todo o lote antes de escrita, grava rascunhos TODAS, IDs determinísticos por conteúdo, evita repetição e permite retomada; não publica/ativa. Validar no emulador e, após auditoria pedagógica, importar privadamente por sessão docente, conferir 9 rascunhos e não aprovar automaticamente. Nunca gravar pacote/gabarito em GitHub público. Nenhuma importação Firebase realizada nesta conversa.
+
+
+### Auditoria independente de 15/12/2026
+
+[Relatório de achados e critérios de aceite](AUDITORIA_2026-12-15.md). Código e funções puras verificados, rotas públicas consultadas, banco docente privado conferido; não houve autenticação, teste integrado completo, alteração operacional ou retomada do DOT. Parecer não apto para implantação; aplicar critérios antes de corte.

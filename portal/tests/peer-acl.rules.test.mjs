@@ -14,6 +14,7 @@ try{
  await env.withSecurityRulesDisabled(async c=>{
   const d=c.firestore(),b=writeBatch(d);
   b.set(doc(d,'admins','admin'),{active:true});
+  b.set(doc(d,'admins','u1'),{active:false}); // historical admin, now an ordinary student
   b.set(doc(d,'portalV2Config','current'),{enabled:true,presentationsEnabled:true,peerDeliveryEnabled:true,peerPrivateViewerEnabled:true,activeTerm:'2026.2',classIds:['c1','c2']});
   for(const cl of ['c1','c2'])b.set(doc(d,'portalV2Classes',cl),{term:'2026.2',status:'active',rosterRevision:0});
   for(const u of [...roster,'outside']){
@@ -44,11 +45,19 @@ try{
  await assertFails(updateDoc(path(admin,'peerState','current'),{phase:'open',accessVerified:true,openedAt:serverTimestamp()}));
  await env.withSecurityRulesDisabled(async c=>updateDoc(path(c.firestore(),'peerAccessReceipts','current'),{preparedAt:at}));
  const sdkSource=readFileSync(new URL('../apresentacoes/peer-store.mjs',import.meta.url),'utf8').replace(/^import .*$/gm,'').replace(/^export /gm,'');
- const sdk=(db,uid)=>new Function('auth','db','context','doc','collection','getDocFromServer','getDocsFromServer','runTransaction','serverTimestamp','validId',sdkSource+'\nreturn {peerReceiptStatus,finalizePeerOpen,finalizePeerReset,beginPeerReset};')({currentUser:{uid}},db,async()=>({uid,admin:uid==='admin',config:{peerDeliveryEnabled:true,presentationsEnabled:true},classes:[{id:'c1',role:uid==='admin'?'admin':'student'}]}),doc,collection,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,()=>true);
+ const sdk=(db,uid)=>new Function('auth','db','context','doc','collection','getDocFromServer','getDocsFromServer','runTransaction','serverTimestamp','validId','peerProgress',sdkSource+'\nreturn {peerReceiptStatus,finalizePeerOpen,finalizePeerReset,beginPeerReset,ownPeers};')({currentUser:{uid}},db,async()=>({uid,admin:uid==='admin',config:{peerDeliveryEnabled:true,presentationsEnabled:true},classes:[{id:'c1',role:uid==='admin'?'admin':'student'}]}),doc,collection,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,()=>true,(as,scores)=>({given:as.targets.filter(t=>typeof scores[t]?.grade==='number').length,required:as.targets.length}));
  const office=sdk(admin,'admin');
  assert.equal((await office.peerReceiptStatus('c1','a')).open,true);
  await assert.rejects(()=>sdk(u1,'u1').finalizePeerOpen('c1','a'));
  await office.finalizePeerOpen('c1','a');
+ const historical=await sdk(u1,'u1').ownPeers('c1','a');
+ assert.equal(historical.delivered,true);assert.equal(historical.items.length,3);
+ assert.ok(historical.items.every(x=>x.submission?.submittedBy!=='u1'));
+ const ordinary=await sdk(who('u2'),'u2').ownPeers('c1','a');
+ assert.equal(ordinary.items.length,3);assert.equal(ordinary.progress.given,0);
+ await assertFails(getDoc(path(u1,'peerAccessReceipts','current')));
+ await assertFails(updateDoc(path(u1,'peerState','current'),{phase:'closed',closedAt:serverTimestamp()}));
+
  await assertSucceeds(getDoc(path(u1,'submissions','t1')));
  await assertFails(getDoc(path(u1,'submissions','t4')));
  await assertFails(getDoc(path(out,'submissions','t1')));
@@ -57,6 +66,8 @@ try{
  await assertFails(setDoc(doc(admin,'portalV2Offers','2026.2','fileAcl','pdf'),{forged:true}));
  const score=t=>path(u1,'peerScores','u1','items',t),payload=()=>({grade:0,note:'',submittedAt:serverTimestamp()});
  await assertSucceeds(setDoc(score('t1'),payload()));
+ const afterScore=await sdk(u1,'u1').ownPeers('c1','a');assert.equal(afterScore.progress.given,1);assert.equal(afterScore.items.find(x=>x.id==='t1').score.grade,0);
+ console.log('Pares: perfil administrativo histórico inativo tem acesso discente, sem privilégios administrativos.');
  await assertFails(setDoc(score('t1'),payload()));
  await assertFails(setDoc(score('t0'),payload()));
  await assertFails(setDoc(score('t4'),payload()));

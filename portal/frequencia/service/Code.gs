@@ -60,7 +60,7 @@ function mark_(c,who,phase,position){
   const configPath=name_(c,['portalV2Config','current']),assignPath=name_(c,['portalV2Offers',c.term,'emailAssignments',who.email]);
   const [portal,assignment]=read_(c,owner,tx,[configPath,assignPath]);
   if(portal?.enabled!==true||portal.attendanceCandidate!==true||portal.attendanceAutoEnabled!==true||portal.activeTerm!==c.term||Boolean(portal.pilotOnly)!==c.pilot||!Array.isArray(portal.classIds)||!c.classIds.includes(assignment?.classId)||!portal.classIds.includes(assignment.classId)||assignment.active!==true)throw Error('Closed');
-  if(c.pilot&&(!Number.isFinite(Date.parse(portal.pilotUntil))||Date.parse(portal.pilotUntil)<=Date.now()))throw Error('Closed');
+  if(c.pilot&&(portal.classIds.length!==c.classIds.length||c.classIds.some(id=>!portal.classIds.includes(id))||!Number.isFinite(Date.parse(portal.pilotUntil))||Date.parse(portal.pilotUntil)<=Date.now()))throw Error('Closed');
   const id=assignment.classId,p=['portalV2Classes',id],date=attendanceDate(Date.now()),wid=date+'-'+phase;
   const [cl,en,member,window,old]=read_(c,owner,tx,[name_(c,p),name_(c,[...p,'eligibleEmails',who.email]),name_(c,[...p,'members',who.uid]),name_(c,[...p,'attendanceSchedule',wid]),name_(c,[...p,'histories',who.uid,'attendance',wid])]);
   if(cl?.term!==c.term||(cl.status??'active')!=='active'||en?.active!==true||en.uid!==who.uid||member?.email!==who.email)throw Error('Denied');
@@ -72,7 +72,7 @@ function mark_(c,who,phase,position){
   if(state!=='compatible')return state;
   // Recheck time at commit boundary. Transaction reads prevent concurrent roster, window,
   // location or prior receipt changes. No client write permission is added.
-  if(evaluateAttendance(position,window,loc,Date.now())!=='compatible')return 'closed';
+  if(c.pilot&&Date.parse(portal.pilotUntil)<=Date.now()||evaluateAttendance(position,window,loc,Date.now())!=='compatible')return 'closed';
   const resultName=name_(c,[...p,'histories',who.uid,'attendance',wid]),auditId=wid+'-1',auditName=name_(c,[...p,'attendanceAudit',who.uid,'changes',auditId]);
   const rec={state:'present',date,phase,origin:'qr',version:1,auditId};
   const audit={state:'present',previous:'unheld',reason:'Validação automática por janela e perímetro',windowId:wid,uid:who.uid,actor:'attendance-service',version:1};

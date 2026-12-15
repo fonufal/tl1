@@ -176,3 +176,8 @@ Banco docente de 15/12: 9 pacotes, 55 questões distintas, 57 etapas, fontes por
 
 ### Implementação aprovada — avaliação de entregas por pares
 Candidato 5f0ceed662f1cb2e3e3ce86954e2b594322a6e09: acompanhamento completo, links dos trabalhos no painel docente, pendências individualizadas, prazo e retry idempotente. Oito grupos de regressão em JavaScript e cinco asserções de URL em Node passaram, sem homologação integrada. Ver [protocolo](AVALIACAO_PARES.md). Produção intocada.
+
+
+### Auditoria integral após avaliação por pares — 15/12
+
+[Relatório e bloqueios de implantação](AUDITORIA_INTEGRAL_POS_PARES_2026-12-15.md). Candidato 5f0ceed662f1cb2e3e3ce86954e2b594322a6e09: regras candidatas corrompidas na validação de URL e com cauda duplicada; não implantar. Testes de lógica repetidos, banco privado conferido e rotas disponíveis. Novas pendências de ACL, validação de links, liberação concorrente e piloto. Não houve correção de código nesta auditoria, nem alteração operacional ou acionamento do DOT.

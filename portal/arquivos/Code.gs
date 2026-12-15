@@ -1,10 +1,19 @@
 // Apps Script separate from attendance and Calendar. Firestore calls use the user's ID token,
 // not the script owner's IAM. Drive operations execute as the authorized institutional owner.
+// Private, explicit allowlist: two legacy test students or three authorized students.
+function pilotStudents_(c){
+ const email=x=>typeof x==='string'?x.trim().toLowerCase():'';
+ const valid=x=>x.length<=254&&/^[^@/\s]+@[^@/\s]+\.[^@/\s]+$/.test(x);
+ const owner=email(c.ownerEmail),students=Array.isArray(c.testEmails)?c.testEmails.map(email):[];
+ if(!valid(owner)||students.length<2||students.length>3||new Set(students).size!==students.length||students.some(x=>!valid(x)||x===owner))throw Error('Piloto sem isolamento.');
+ if(!/^piloto-\d{8}$/.test(c.term)||!Array.isArray(c.classIds)||c.classIds.length!==2||new Set(c.classIds).size!==2||c.classIds.some(x=>typeof x!=='string'||!x.startsWith(c.term+'-')||!/^piloto-[a-z0-9-]+$/.test(x)))throw Error('Piloto sem isolamento.');
+ c.ownerEmail=owner;c.testEmails=students;
+}
 function config_(cleanupOnly=false){
  const c=JSON.parse(PropertiesService.getScriptProperties().getProperty('TL1_FILES_CONFIG')||'{}');
  // The owner-only cleanup trigger may run after disabling user-facing operations.
  if((cleanupOnly?typeof c.enabled!=='boolean':c.enabled!==true)||!c.projectId||!c.apiKey||!c.ownerEmail||!validKey(c.deliveryFolderId)||!validKey(c.courseFolderId)||typeof c.pilot!=='boolean'||!c.term||!Array.isArray(c.classIds)||!c.classIds.length||c.classIds.length>2)throw Error('Closed');
- if(c.pilot&&(!/^piloto-\d{8}$/.test(c.term)||c.classIds.length!==2||!Array.isArray(c.testEmails)||c.testEmails.length!==2||c.classIds.some(id=>!id.startsWith(c.term+'-'))))throw Error('Closed');
+ if(c.pilot)pilotStudents_(c);
  if(!c.pilot&&!/^\d{4}\.[12]$/.test(c.term))throw Error('Closed');
  if(c.deliveryFolderId===c.courseFolderId)throw Error('Closed');
  return c;

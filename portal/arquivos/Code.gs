@@ -138,8 +138,7 @@ function uploadDelivery(form){
    try{commit_(c,token,[write_(c,path,data,'submittedAt',true)])}catch(_){/* read back below; never fabricate receipt */}
    const saved=get_(c,token,path);
    if(!saved||saved.link!==data.link||saved.submittedBy!==who.uid)throw Error('Entrega não confirmada. O arquivo privado foi preservado para retomada ou conferência.');
-   const plan=aclDesired_(c,owner,journal,portal_(c,token));
-   try{aclReconcile_(c,owner,journal,plan.desired,plan.base)}catch(_){journal.lastStatus='attention';aclPersist_(c,owner,journal)}
+   try{const plan=aclDesired_(c,owner,journal,portal_(c,token));aclReconcile_(c,owner,journal,plan.desired,plan.base)}catch(_){try{journal.lastStatus='attention';aclPersist_(c,owner,journal)}catch(_2){}}
    return {confirmed:true,existing:false};
   }finally{lock.releaseLock()}
  }catch(e){return {confirmed:false,message:'Não foi possível confirmar a entrega. Confira o prazo, o arquivo e o histórico; se persistir, procure o docente.'}}
@@ -178,6 +177,7 @@ function publishCourse(token,raw){
    const result=aclReconcile_(c,owner,journal,desired,[c.ownerEmail.toLowerCase()],{maxChanges:20});
    if(!result.done)return {confirmed:false,more:true,message:'Preparando permissões dos slides. Retomando o mesmo arquivo…'};
    if(!exactReaders(perms_(draft.pdfId),c.ownerEmail,[...readers]))throw Error('ACL incompleta');
+   journal.publication={lessonId:v.lessonId,scope:v.scope,draftRevision:v.revision,rosterRevisions:Object.fromEntries(classRevisions.map(x=>[x.id,x.revision]))};aclPersist_(c,owner,journal);
    const tx=request_(base_(c)+':beginTransaction',token,{options:{readWrite:{}}},'post').transaction;
    let committed=false;
    try{
@@ -200,7 +200,7 @@ function publishCourse(token,raw){
     }
     if(writes.length){const receipt=commit_(c,token,writes,tx);if(!receipt.commitTime)throw Error('No receipt');committed=true}
     for(const {i,rev} of expected){const check=get_(c,token,dest[i]);if(check?.revision!==rev||check.pdfId!==draft.pdfId)throw Error('No receipt')}
-    journal.intentUntil='';aclPersist_(c,owner,journal);
+    try{journal.intentUntil='';aclPersist_(c,owner,journal)}catch(_){}
     return {confirmed:true,published:expected.length,preserved:ids.length-expected.length};
    }finally{if(!committed&&tx)try{request_(base_(c)+':rollback',token,{transaction:tx},'post')}catch(_){}}
   }finally{lock.releaseLock()}
@@ -211,10 +211,10 @@ function doPost(e){
  try{const c=config_(),form=e?.parameter||{},who=identify_(c,form.token),p=portal_(c,form.token);
   if(form.action==='course'){admin_(c,form.token,who);if(p.courseVerifyEnabled!==true)throw Error('Closed')}
   else if(form.action==='delivery')deliveryContext_(c,form.token,who,p,form.classId,form.activityId,form.topicId);
-  else if(form.action==='peer'){admin_(c,form.token,who);if(p.peerDeliveryEnabled!==true)throw Error('Closed');peerAccessPlan_(c,form.token,form.classId,form.activityId)}
+  else if(form.action==='peer'||form.action==='peer-reset'){admin_(c,form.token,who);if(p.peerDeliveryEnabled!==true)throw Error('Closed');if(form.action==='peer')peerAccessPlan_(c,form.token,form.classId,form.activityId)}
   else throw Error('Invalid');
   const t=HtmlService.createTemplateFromFile('Files');t.action=form.action;t.token=form.token;t.classId=form.classId||'';t.activityId=form.activityId||'';t.topicId=form.topicId||'';t.payload=form.payload||'';
-  t.portal=(c.pilot?'https://fonufal.github.io/tl1/_piloto-tl1/':'https://fonufal.github.io/tl1/')+(form.action==='course'?'portal/acesso/#admin':form.action==='peer'?'portal/apresentacoes/live.html#peer-admin/'+form.classId+'/'+form.activityId:'portal/apresentacoes/live.html#submit/'+form.classId+'/'+form.activityId);
+  t.portal=(c.pilot?'https://fonufal.github.io/tl1/_piloto-tl1/':'https://fonufal.github.io/tl1/')+(form.action==='course'?'portal/acesso/#admin':['peer','peer-reset'].includes(form.action)?'portal/apresentacoes/live.html#peer-admin/'+form.classId+'/'+form.activityId:'portal/apresentacoes/live.html#submit/'+form.classId+'/'+form.activityId);
   return t.evaluate().setTitle('Arquivos | TL1').addMetaTag('viewport','width=device-width,initial-scale=1');
  }catch(_){return HtmlService.createHtmlOutput('<p>Serviço indisponível. Volte ao Portal TL1.</p>')}
 }
@@ -227,6 +227,7 @@ function peerFileId_(link){
 }
 function peerAccessPlan_(c,token,cls,act){
  if(!c.classIds.includes(cls)||!validKey(act))throw Error('Invalid');
+ const initialClass=get_(c,token,['portalV2Classes',cls]);
  const root=['portalV2Classes',cls,'presentationActivities',act],a=get_(c,token,root),s=get_(c,token,[...root,'peerState','current']);
  if(!a?.published||a.kind!=='delivery'||a.mode!=='individual'||a.locked!==true||s?.phase!=='prepared'||s.required!==a.peerReviewCount||Date.parse(a.deadline)>Date.now()||Date.parse(a.peerDeadline)<=Date.now())throw Error('State changed');
  const [assignments,submissions,reservations,claims,enrollment]=[
@@ -247,7 +248,9 @@ function peerAccessPlan_(c,token,cls,act){
  }
  for(const row of assignments)for(const t of row.targets){if(!readers.has(t))throw Error('Invalid allocation');readers.get(t).push({email:roster.get(row.id),uid:row.id})}
  if([...readers.values()].some(x=>x.length!==s.required))throw Error('Unbalanced allocation');
- return {root,a,s,rosterRevision:get_(c,token,['portalV2Classes',cls])?.rosterRevision??0,items:[...ownerByTopic].map(([t,u])=>({topic:t,uid:u,owner:roster.get(u),link:submissionMap.get(t).link,reviewers:readers.get(t).sort((a,b)=>a.uid.localeCompare(b.uid))})).sort((a,b)=>a.topic.localeCompare(b.topic))};
+ const rosterRevision=get_(c,token,['portalV2Classes',cls])?.rosterRevision??0;
+ if(rosterRevision!==(initialClass?.rosterRevision??0))throw Error('Roster changed');
+ return {root,a,s,rosterRevision,items:[...ownerByTopic].map(([t,u])=>({topic:t,uid:u,owner:roster.get(u),link:submissionMap.get(t).link,reviewers:readers.get(t).sort((a,b)=>a.uid.localeCompare(b.uid))})).sort((a,b)=>a.topic.localeCompare(b.topic))};
 }
 function preparePeerAccess(token,cls,act,confirmExternal){
  try{
@@ -256,10 +259,11 @@ function preparePeerAccess(token,cls,act,confirmExternal){
   const owner=aclToken_(c),lock=LockService.getScriptLock();if(!lock.tryLock(1000))throw Error('Busy');
   try{
    const plan=peerAccessPlan_(c,token,cls,act),monitors=currentMonitors_(c,owner,cls,act);
-   const signature=key_(JSON.stringify({items:plan.items,deadline:plan.a.peerDeadline,revision:plan.rosterRevision,prepared:plan.s.preparedAt,monitors}));
+   const signature=key_(JSON.stringify({items:plan.items,deadline:plan.a.peerDeadline,revision:plan.rosterRevision,generation:plan.s.generation,prepared:plan.s.preparedAt,monitors}));
    const jobPath=aclJobPath_(c,'peer|'+cls+'|'+act),prior=get_(c,owner,jobPath);
    if(prior?.signature!==signature&&prior?.status==='running')throw Error('A distribuição ou os vínculos mudaram. Reconciliar antes de retomar.');
-   const job=prior?.signature===signature?prior:{signature,cursor:0,status:'running',cls,act};
+   const job=prior?.signature===signature&&Date.parse(prior.intentUntil)>Date.now()?prior:{signature,cursor:0,status:'running',cls,act};
+   job.intentUntil=new Date(Date.now()+3600000).toISOString();job.status='running';aclSave_(c,owner,jobPath,job);
    const seen=new Set();
    for(const item of plan.items){const id=peerFileId_(item.link);
     if(!/^https:\/\/[A-Za-z0-9.-]+\.[A-Za-z0-9-]+\/[^ ]*$/.test(item.link)||!id&&/^https:\/\/(?:(?:drive|docs)\.google\.com|sigaa\.sig\.ufal\.br|sigaa\.ufal\.br)\//.test(item.link)||id&&seen.has(id))throw Error('Link inválido ou repetido');
@@ -284,18 +288,56 @@ function preparePeerAccess(token,cls,act,confirmExternal){
    }
    if(job.cursor<plan.items.length)return {confirmed:false,more:true,message:job.cursor+' / '+plan.items.length+' trabalhos conferidos.'};
    const check=peerAccessPlan_(c,token,cls,act);
-   if(key_(JSON.stringify({items:check.items,deadline:check.a.peerDeadline,revision:check.rosterRevision,prepared:check.s.preparedAt,monitors:currentMonitors_(c,owner,cls,act)}))!==signature)throw Error('Distribution changed');
+   if(key_(JSON.stringify({items:check.items,deadline:check.a.peerDeadline,revision:check.rosterRevision,generation:check.s.generation,prepared:check.s.preparedAt,monitors:currentMonitors_(c,owner,cls,act)}))!==signature)throw Error('Distribution changed');
+   const receiptPath=[...plan.root,'peerAccessReceipts','current'];
+   const receipt=write_(c,receiptPath,{generation:plan.s.generation,rosterRevision:plan.rosterRevision,signature,kind:'open'},'verifiedAt');receipt.update.fields.deadline={timestampValue:plan.a.peerDeadline};commit_(c,owner,[receipt]);
    const statePath=[...plan.root,'peerState','current'],tx=request_(base_(c)+':beginTransaction',token,{options:{readWrite:{}}},'post').transaction;
    let committed=false;
    try{
     const [now,cl]=txRead_(c,token,tx,[statePath,['portalV2Classes',cls]]);
-    if(now?.phase!=='prepared'||now.preparedAt!==plan.s.preparedAt||(cl?.rosterRevision??0)!==plan.rosterRevision)throw Error('State changed');
+    if(now?.phase!=='prepared'||now.preparedAt!==plan.s.preparedAt||now.generation!==plan.s.generation||(cl?.rosterRevision??0)!==plan.rosterRevision)throw Error('State changed');
     const write={update:{name:name_(c,statePath),fields:fieldsOut_({phase:'open',accessVerified:true})},updateMask:{fieldPaths:['phase','accessVerified']},updateTransforms:[{fieldPath:'openedAt',setToServerValue:'REQUEST_TIME'}]};
     const res=commit_(c,token,[write],tx);if(!res.commitTime)throw Error('No receipt');committed=true;
    }finally{if(!committed)try{request_(base_(c)+':rollback',token,{transaction:tx},'post')}catch(_){}}
    if(get_(c,token,statePath)?.phase!=='open')throw Error('No receipt');
-   job.status='open';aclSave_(c,owner,jobPath,job);
+   try{job.status='open';aclSave_(c,owner,jobPath,job)}catch(_){}
    return {confirmed:true,message:'Avaliações abertas. Acessos temporários registrados.'};
   }finally{lock.releaseLock()}
  }catch(_){return {confirmed:false,message:'Avaliações não abertas. Confira vínculos, arquivos e permissões. A distribuição e o diário de concessões foram preservados.'}}
+}
+
+function resetPeerAccess(token,cls,act){
+ try{
+  const c=config_(),who=identify_(c,token),p=portal_(c,token);admin_(c,token,who);
+  if(p.peerDeliveryEnabled!==true||!c.classIds.includes(cls)||!validKey(act))throw Error('Closed');
+  const owner=aclToken_(c),lock=LockService.getScriptLock();if(!lock.tryLock(1000))throw Error('Busy');
+  try{
+   const root=['portalV2Classes',cls,'presentationActivities',act],statePath=[...root,'peerState','current'],s=get_(c,token,statePath);
+   if(s?.phase!=='resetting'||s.openedAt)throw Error('State changed');
+   const jobPath=aclJobPath_(c,'peer|'+cls+'|'+act),job=get_(c,owner,jobPath)||{cls,act};
+   job.status='resetting';aclSave_(c,owner,jobPath,job);
+   const files=list_(c,owner,['portalV2Offers',c.term,'fileAcl']).filter(x=>x.binding?.kind==='delivery'&&x.binding.cls===cls&&x.binding.act===act);
+   const pending=files.filter(x=>Object.values(x.grants||{}).some(g=>g.kind==='peer'&&['intent','managed'].includes(g.state)));
+   for(const row of pending.slice(0,4)){
+    const plan=aclDesired_(c,owner,row,p),r=aclReconcile_(c,owner,row,plan.desired.filter(x=>x.kind!=='peer'),plan.base,{allowAdd:false,maxChanges:20});
+    if(!r.done)return {confirmed:false,more:true,message:'Revogando acessos anteriores…'};
+   }
+   if(pending.length>4)return {confirmed:false,more:true,message:'Revogando acessos anteriores…'};
+   const check=list_(c,owner,['portalV2Offers',c.term,'fileAcl']).filter(x=>x.binding?.kind==='delivery'&&x.binding.cls===cls&&x.binding.act===act);
+   if(check.some(x=>Object.values(x.grants||{}).some(g=>g.kind==='peer'&&['intent','managed'].includes(g.state))))throw Error('ACL still pending');
+   const rows=list_(c,token,[...root,'peerAssignments']);
+   const receipt=write_(c,[...root,'peerAccessReceipts','current'],{kind:'reset',generation:s.generation},'verifiedAt');commit_(c,owner,[receipt]);
+   const tx=request_(base_(c)+':beginTransaction',token,{options:{readWrite:{}}},'post').transaction;let committed=false;
+   try{
+    const [actual]=txRead_(c,token,tx,[statePath]);if(actual?.phase!=='resetting'||actual.openedAt||actual.generation!==s.generation)throw Error('State changed');
+    const audit=[...root,'audit','peer-reset-'+Utilities.getUuid()];
+    const writes=[write_(c,audit,{kind:'peer-reset',author:who.uid,assignmentCount:rows.length,previous:s,assignments:rows},'at',true),
+     {update:{name:name_(c,root),fields:fieldsOut_({locked:false})},updateMask:{fieldPaths:['locked']},updateTransforms:[{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}]},
+     ...rows.map(x=>({delete:name_(c,[...root,'peerAssignments',x.id])})),{delete:name_(c,statePath)}];
+    if(!commit_(c,token,writes,tx).commitTime)throw Error('No receipt');committed=true;
+   }finally{if(!committed)try{request_(base_(c)+':rollback',token,{transaction:tx},'post')}catch(_){}}
+   job.status='cancelled';aclSave_(c,owner,jobPath,job);
+   return {confirmed:true,message:'Distribuição anterior arquivada e acessos de pares revogados. Volte ao painel e distribua novamente.'};
+  }finally{lock.releaseLock()}
+ }catch(_){return {confirmed:false,message:'Recomposição não confirmada. Nenhum trabalho ou avaliação foi apagado; retome a limpeza.'}}
 }

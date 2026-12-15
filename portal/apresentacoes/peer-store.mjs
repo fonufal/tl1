@@ -27,7 +27,7 @@ export async function preparePeers(c,a){
   if((currentClass.data()?.rosterRevision??0)!==(classBefore?.rosterRevision??0))throw Error('A lista da turma mudou. Atualize antes de distribuir.');
   if(old.exists()||act.data()?.locked||act.data()?.peerReviewCount!==k||act.data()?.deadline?.toMillis()!==activity.deadline.toMillis()||act.data()?.peerDeadline?.toMillis()!==activity.peerDeadline.toMillis())throw Error('Configuração alterada ou distribuição já existente.');
   // Submissions are immutable and server deadline has passed; one atomic allocation.
-  tx.set(state(c,a),{phase:'prepared',required:k,participants:assignments.length,preparedAt:serverTimestamp()});
+  tx.set(state(c,a),{phase:'prepared',required:k,participants:assignments.length,generation:1,preparedAt:serverTimestamp()});
   tx.update(ref(c,a),{locked:true,updatedAt:serverTimestamp()});
   for(const row of assignments)tx.set(ref(c,a,'peerAssignments',row.uid),{ownTopic:row.ownTopic,targets:row.targets,createdAt:serverTimestamp()});
  });
@@ -109,8 +109,16 @@ export async function extendPeerDeadline(c,a,date){
  const {Timestamp}=await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js');
  await runTransaction(db,async tx=>{
   const [s,act]=await Promise.all([tx.get(state(c,a)),tx.get(ref(c,a))]);
-  if(auth.currentUser?.uid!==p.uid||!['prepared','open','closed'].includes(s.data()?.phase)||s.data()?.releasedCount>0||end<=Date.now()||end<=act.data()?.peerDeadline?.toMillis())throw Error('Escolha prazo posterior, antes de liberar resultados.');
+  if(auth.currentUser?.uid!==p.uid||!['prepared','open','closed'].includes(s.data()?.phase)||end<=Date.now()||end<=act.data()?.peerDeadline?.toMillis())throw Error('Escolha um prazo posterior ao vigente.');
   tx.update(ref(c,a),{peerDeadline:Timestamp.fromMillis(end),updatedAt:serverTimestamp()});
-  if(s.data().phase==='closed')tx.update(state(c,a),{phase:'prepared',reopenedAt:serverTimestamp()});
+  if(s.data().phase==='closed')tx.update(state(c,a),{phase:'prepared',generation:s.data().generation+1,reopenedAt:serverTimestamp()});
+ });
+}
+
+export async function beginPeerReset(c,a){
+ const p=await gate(c,true);
+ await runTransaction(db,async tx=>{
+  const s=await tx.get(state(c,a));if(auth.currentUser?.uid!==p.uid||s.data()?.phase!=='prepared'||s.data()?.openedAt)throw Error('Só é possível recompor uma distribuição nunca aberta.');
+  tx.update(state(c,a),{phase:'resetting',resetAt:serverTimestamp()});
  });
 }

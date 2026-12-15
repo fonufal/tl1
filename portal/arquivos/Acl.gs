@@ -4,7 +4,7 @@ function aclToken_(c){
  if(c.aclWorkerEnabled!==true)throw Error('Gestão de permissões não homologada.');
  return ScriptApp.getOAuthToken();
 }
-function aclPath_(c,id){return ['portalV2Offers',c.term,'fileAcl',key_(id)]}
+function aclPath_(c,id){if(!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Invalid file');return ['portalV2Offers',c.term,'fileAcl',id]}
 function aclJobPath_(c,id){return ['portalV2Offers',c.term,'fileAclJobs',key_(id)]}
 function aclSave_(c,owner,path,row){
  const clean={...row};delete clean.id;delete clean.updatedAt;
@@ -17,22 +17,23 @@ function currentMember_(c,owner,cls,email,uid){
  const a=get_(c,owner,['portalV2Offers',c.term,'emailAssignments',email]),cl=get_(c,owner,['portalV2Classes',cls]),en=get_(c,owner,['portalV2Classes',cls,'eligibleEmails',email]);
  return a?.active===true&&a.classId===cls&&cl?.term===c.term&&(cl.status??'active')==='active'&&en?.active===true&&(!uid||en.uid===uid&&get_(c,owner,['portalV2Classes',cls,'members',uid])?.email===email);
 }
-function currentMonitors_(c,owner,cls,act){
+function currentMonitors_(c,owner,cls,act,strict=true){
  const configured=[...new Set((c.reviewersByActivity?.[cls+'|'+act]||[]).map(aclEmail_))].filter(x=>x!==c.ownerEmail.toLowerCase());
- if(configured.length>10||configured.some(x=>!pilotReader_(c,x)))throw Error('Monitor fora do ambiente autorizado.');
+ if(configured.length>10||configured.some(x=>!pilotReader_(c,x))){if(strict)throw Error('Monitor fora do ambiente autorizado.');return [];}
  if(!configured.length)return [];
  const root=['portalV2Classes',cls],roles=list_(c,owner,[...root,'roles']),specific=list_(c,owner,[...root,'presentationRoles']);
  return configured.map(email=>{
   const matches=roles.filter(x=>x.email===email&&x.active===true&&x.role==='monitor'&&Array.isArray(x.scopes)&&x.scopes.includes('presentations')&&specific.some(y=>y.id===x.id&&y.active===true&&Array.isArray(y.activityIds)&&y.activityIds.includes(act)));
-  if(matches.length!==1)throw Error('Monitor sem papel vigente nesta atividade.');
+  if(matches.length!==1){if(strict)throw Error('Monitor sem papel vigente nesta atividade.');return null;}
   return {email,uid:matches[0].id};
- });
+ }).filter(Boolean).sort((a,b)=>a.email.localeCompare(b.email));
 }
+function aclStable_(v){if(Array.isArray(v))return '['+v.map(aclStable_).join(',')+']';if(v&&typeof v==='object')return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+aclStable_(v[k])).join(',')+'}';return JSON.stringify(v)}
 function aclRecord_(c,owner,fileId,binding){
- if(!validKey(fileId))throw Error('Invalid file');
+ if(!/^[A-Za-z0-9_-]{1,160}$/.test(fileId))throw Error('Invalid file');
  const path=aclPath_(c,fileId),prior=get_(c,owner,path);
  if(prior){
-  if(prior.fileId!==fileId||prior.term!==c.term||JSON.stringify(prior.binding)!==JSON.stringify(binding))throw Error('Use uma cópia privada diferente para outro trabalho/aula/escopo.');
+  if(prior.fileId!==fileId||prior.term!==c.term||aclStable_(prior.binding)!==aclStable_(binding))throw Error('Use uma cópia privada diferente para outro trabalho/aula/escopo.');
   return prior;
  }
  const row={fileId,term:c.term,binding,grants:{},createdAt:new Date().toISOString()};
@@ -76,6 +77,7 @@ function aclReconcile_(c,owner,row,desired,base,{maxChanges=20,allowAdd=true}={}
   const email=p.emailAddress?.toLowerCase(),rec=row.grants[key_(email||'')];
   if(p.type!=='user'||!email||(!baseline.has(email)&&!(rec?.state==='managed'&&aclSameLease_(p,rec))))throw Error('Permissão preexistente não gerida; use cópia privada ou regularize no Drive.');
   if(baseline.has(email)&&!['owner','reader','writer'].includes(p.role))throw Error('Papel preexistente inválido.');
+  if(p.role==='owner'&&!baseline.has(email))throw Error('Proprietário inesperado.');
  }
  if(!allowAdd)return {done:true};
  for(const x of desired){
@@ -106,13 +108,13 @@ function aclPortalActive_(c,owner){
  const p=get_(c,owner,['portalV2Config','current']);
  return p?.enabled===true&&p.activeTerm===c.term&&Boolean(p.pilotOnly)===c.pilot&&(!c.pilot||Date.parse(p.pilotUntil)>Date.now())?p:null;
 }
-function aclCourseReaders_(c,owner,classes){
+function aclCourseReaders_(c,owner,classes,strict=true){
  const result=new Set();
  for(const cls of classes){
   const cl=get_(c,owner,['portalV2Classes',cls]);if(cl?.term!==c.term||(cl.status??'active')!=='active')continue;
   for(const en of list_(c,owner,['portalV2Classes',cls,'eligibleEmails']))if(en.active===true){
    const email=aclEmail_(en.id);
-   if(!currentMember_(c,owner,cls,email,null))throw Error('Vínculo inconsistente');
+   if(!currentMember_(c,owner,cls,email,null)){if(strict)throw Error('Vínculo inconsistente');continue}
    if(email!==c.ownerEmail.toLowerCase())result.add(email);
   }
  }
@@ -124,15 +126,15 @@ function aclDesired_(c,owner,row,portal){
   const actual=b.classes.filter(cls=>get_(c,owner,['portalV2Classes',cls,'courseLessons',b.lessonId])?.pdfId===row.fileId);
   // During publication a bounded intent allows granting before metadata commit. If abandoned, expire/revoke.
   const classes=portal?.courseLessonsEnabled===true?(actual.length?actual:(Date.parse(row.intentUntil)>now?b.classes:[])):[];
-  return {base:[teacher],desired:aclCourseReaders_(c,owner,classes).map(e=>aclLease_(e,'slides',aclWeek_(now)))};
+  return {base:[teacher],desired:aclCourseReaders_(c,owner,classes,false).map(e=>aclLease_(e,'slides',aclWeek_(now)))};
  }
  if(b.kind!=='delivery'||!c.classIds.includes(b.cls))throw Error('Invalid journal binding');
  const root=['portalV2Classes',b.cls,'presentationActivities',b.act],activity=get_(c,owner,root),state=get_(c,owner,[...root,'peerState','current']),sub=get_(c,owner,[...root,'submissions',b.topic]);
  const base=[teacher,b.author]; // preserve legitimate author/teacher access; author reader for teacher-owned uploads is baseline.
  const desired=[];
- if(portal?.presentationsEnabled===true&&activity&&sub?.link&&sub.submittedBy===b.uid){
-  for(const x of currentMonitors_(c,owner,b.cls,b.act))desired.push(aclLease_(x.email,'monitor',aclWeek_(now)));
-  if(portal.peerDeliveryEnabled===true&&activity.published===true&&['prepared','open'].includes(state?.phase)&&Date.parse(activity.peerDeadline)>now&&(state.phase==='open'||Date.parse(row.intentUntil)>now)){
+ if(portal?.presentationsEnabled===true&&activity&&peerFileId_(sub?.link)===row.fileId&&sub.submittedBy===b.uid){
+  for(const x of currentMonitors_(c,owner,b.cls,b.act,false))desired.push(aclLease_(x.email,'monitor',aclWeek_(now)));
+  if(portal.peerDeliveryEnabled===true&&activity.published===true&&['prepared','open'].includes(state?.phase)&&Date.parse(activity.peerDeadline)>now&&(state.phase==='open'||(get_(c,owner,aclJobPath_(c,'peer|'+b.cls+'|'+b.act))?.status==='running'&&Date.parse(get_(c,owner,aclJobPath_(c,'peer|'+b.cls+'|'+b.act))?.intentUntil)>now))){
    const ownAssignment=get_(c,owner,[...root,'peerAssignments',b.uid]);
    if(ownAssignment?.ownTopic===b.topic&&currentMember_(c,owner,b.cls,b.author,b.uid)){
     for(const r of row.peerReaders||[]){

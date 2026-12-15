@@ -275,3 +275,30 @@ test('QR Apps Script: não sobrescreve falta administrativa; GPS incerto ou fora
 test('QR Apps Script: falha de commit nunca produz confirmação',()=>{
  const f=qrServiceFixture();f.fail();assert.throws(()=>f.mark('start'));assert.equal(f.commits(),0);assert.equal(f.rollbacks(),1);
 });
+
+
+// The actual portal context function, with synthetic SDK snapshots only.
+function contextStageFixture(){
+ const code=readFileSync(new URL('../live/firebase.js',import.meta.url),'utf8');
+ const begin=code.indexOf('export async function context('),end=code.indexOf('export function watchLive',begin);
+ assert.ok(begin>=0&&end>begin);
+ const source=code.slice(begin,end).replace(/^export /,'');
+ const email='fixture@example.test',uid='fixture',token={claims:{email,email_verified:true,name:'Fixture'},signInProvider:'google.com'};
+ const auth={currentUser:{uid,emailVerified:true,displayName:'Fixture',getIdTokenResult:async force=>{assert.equal(force,true);return token}}};
+ const map=new Map([['admins/fixture',{active:false}],['portalV2Config/current',{enabled:true,classIds:['a','b'],activeTerm:'2026.2'}],['portalV2Offers/2026.2/emailAssignments/'+email,{active:true,classId:'a'}],['portalV2Classes/a',{term:'2026.2',status:'active'}],['portalV2Classes/a/eligibleEmails/'+email,{active:true,uid,name:'Fixture'}],['portalV2Classes/a/members/'+uid,{email,name:'Fixture'}]]);
+ const path=(...p)=>p.join('/'),read=async key=>({data:()=>map.get(key),exists:()=>map.has(key)});
+ let writes=0;
+ const f=new Function('auth','user','normalizeEmail','db','doc','getDocFromServer','cls','member','rosterIndex','validKey','activeClass','noAccess','runTransaction','serverTimestamp','resolvedMemberName',source+'\nreturn context;')(auth,()=>auth.currentUser,x=>x.toLowerCase(),{},(_, ...p)=>path(...p),read,(id,...p)=>path('portalV2Classes',id,...p),(id,u)=>path('portalV2Classes',id,'members',u),(term,e)=>path('portalV2Offers',term,'emailAssignments',e),x=>typeof x==='string'&&!!x,c=>c.status==='active',()=>Error('Denied'),async(_,fn)=>fn({get:read,update:()=>writes++,set:()=>writes++}),()=> 'server-time',(a,b)=>a||b);
+ return {auth,f,map,writes:()=>writes,email,uid};
+}
+test('Entrada: progresso discrimina fases do servidor sem divulgar identidade ou credenciais',async()=>{
+ const x=contextStageFixture(),stages=[];
+ const ctx=await x.f({onStage:(...args)=>{assert.equal(args.length,1);stages.push(args[0])}});
+ assert.deepEqual(stages,['token','config','assignment','roles','binding','confirmation','ready']);
+ assert.equal(ctx.isStudent,true);assert.equal(ctx.activeClassId,'a');assert.equal(x.writes(),0);
+});
+test('Entrada: troca de sessão durante confirmação impede acesso ao contexto anterior',async()=>{
+ const x=contextStageFixture(),stages=[];
+ await assert.rejects(()=>x.f({onStage:stage=>{stages.push(stage);if(stage==='binding')x.auth.currentUser={uid:'other'}}}),/sessão mudou/);
+ assert.ok(!stages.includes('ready'));assert.equal(x.writes(),0);
+});

@@ -5,7 +5,7 @@ const core=readFileSync(new URL('../course-core.mjs',import.meta.url),'utf8');
 const source=readFileSync(new URL('../course-ui.mjs',import.meta.url),'utf8');
 const dataURL=text=>'data:text/javascript;base64,'+Buffer.from(text).toString('base64');
 const api=dataURL("export const listCourseLessons=(...args)=>globalThis.courseTestLessons(...args); export const listCourseDrafts=()=>[]; export const findCourseDraftForImport=()=>null; export const saveCourseDraft=()=>{}; export const publishCourseDraft=()=>{};");
-const {renderCourseLessons}=await import(dataURL(source.replace('./course-api.mjs',api).replace('./course-core.mjs',dataURL(core))));
+const {renderCourseLessons}=await import(dataURL(source.replace('../live/files-bridge.mjs',dataURL('export const openPrivateFiles=()=>{throw Error("Sem serviço no fixture")};')).replace('./course-api.mjs',api).replace('./course-core.mjs',dataURL(core))));
 class Element{
  constructor(tag){this.tagName=tag;this.children=[];this.textContent='';this.parent=null}
  append(...els){for(const e of els){e.parent=this;this.children.push(e)}}

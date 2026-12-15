@@ -8,7 +8,7 @@ async function captureAndSubmit(){
  busy=true;button.disabled=true;const actor=auth.currentUser.uid,version=epoch;
  try{
   const c=await context(),url=c.config?.attendanceAutoUrl;
-  if(!c.isStudent||c.uid!==actor||c.config?.attendanceAutoEnabled!==true||c.config?.attendanceCandidate!==true||Boolean(c.config.pilotOnly)!==pilot||!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url||''))throw Error('Chamada ainda não habilitada.');
+  if(!c.isStudent||c.uid!==actor||c.config?.attendanceAutoEnabled!==true||c.config?.attendanceCandidate!==true||Boolean(c.config.pilotOnly)!==pilot||!/^https:\/\/script\.google\.com\/(?:a\/macros\/fale\.ufal\.br\/s\/|macros\/s\/)[A-Za-z0-9_-]+\/exec$/.test(url||''))throw Error('Chamada ainda não habilitada.');
   say('Verificando localização. Autorize o acesso pontual se solicitado.');
   const p=await capturePosition(),token=await auth.currentUser.getIdToken(true);
   if(epoch!==version||auth.currentUser?.uid!==actor)throw Error('A sessão mudou.');

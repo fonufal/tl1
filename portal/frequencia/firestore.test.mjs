@@ -87,6 +87,21 @@ test('Falta antes do encerramento e resultado cancelado são recusados',async()=
   });
   await assertFails(correction(admin,'present'));
 });
+test('Histórico arquivado pode conferir somente a janela de seu próprio recibo',async()=>{
+ await privateSeed();
+ await assertSucceeds(correction(admin,'absent'));
+ await env.withSecurityRulesDisabled(async c=>{
+  const db=c.firestore();
+  await setDoc(doc(db,path+'members/alice'),{historicalAccess:true},{merge:true});
+  await setDoc(doc(db,'portalV2Classes/a'),{status:'archived'},{merge:true});
+  await setDoc(doc(db,win),{cancelled:true},{merge:true});
+  await setDoc(doc(db,path+'attendanceSchedule/2026-12-07-end'),{date:'2026-12-07',phase:'end',cancelled:false});
+ });
+ await assertSucceeds(getDoc(doc(a,res)));
+ assert.equal((await assertSucceeds(getDoc(doc(a,win)))).data().cancelled,true);
+ await assertFails(getDoc(doc(a,path+'attendanceSchedule/2026-12-07-end')));
+ await assertFails(getDoc(doc(b,win)));
+});
 test('Cadastro de local restrito ao professor e versão monotônica',async()=>{
   await privateSeed();
   const safe={name:'Local fictício',latitude:0,longitude:0,accuracy:20,radius:50,version:1,updatedBy:'prof',updatedAt:serverTimestamp()};

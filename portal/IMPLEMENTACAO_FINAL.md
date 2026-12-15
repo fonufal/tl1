@@ -84,3 +84,8 @@ EM QUESTÃO: preparar rascunhos permanentes por aula com base nos slides utiliza
 ## Atualização de 15/12 — roteiro residual prioritário
 
 Seguir [REVISAO_2026-12-15.md](REVISAO_2026-12-15.md), candidato 35d9d35a692dba504b93fed69af10a2af49a6c56, em vez de reimplementar o que já foi corrigido. Manter verificações de segurança e aceite anteriores; utilizar banco privado revisão 2. A revisão delimita as tarefas dependentes de sessão institucional e testes integrados, não autoriza acionamento ou corte.
+
+
+## Extensão de 15/12 — avaliação de entregas por pares
+
+[Protocolo e roteiro de homologação](AVALIACAO_PARES.md). Incorporar ao candidato, preservar demais módulos; nenhuma publicação antes de testes de ACL, emulador e OAuth. Não reduzir k nem ampliar contas sem decisão docente.

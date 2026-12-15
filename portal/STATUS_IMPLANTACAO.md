@@ -167,3 +167,8 @@ Banco docente de 15/12: 9 pacotes, 55 questões distintas, 57 etapas, fontes por
 ### Correções após a auditoria de 15/12
 
 [Revisão, evidências e matriz residual](REVISAO_2026-12-15.md). Candidato 35d9d35a692dba504b93fed69af10a2af49a6c56: correções, serviços QR e arquivos, notificações e testes; 35 verificações JavaScript com serviços simulados aprovadas. Banco revisão 2 privado (9 atividades/69 questões/71 etapas), em rascunho externo. Sem implantação, mudança de flags, lançamento acadêmico ou acionamento do DOT. Aguardar autorização e executar apenas trabalho residual documentado.
+
+
+### Avaliação de entregas por pares
+
+[Candidato e requisitos](AVALIACAO_PARES.md), revisão bad883db3f1302e9566adfd7dbeb6dfb97065b72. Implementação em branch, 53 combinações de distribuição testadas por funções puras e médias/ausências conferidas. Sem ativação, sem dados de alunos, sem ação do DOT. Piloto de k=3 requer pelo menos 4 participantes na mesma turma; usar fixtures e respeitar limite de contas reais autorizadas.

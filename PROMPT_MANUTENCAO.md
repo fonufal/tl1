@@ -554,3 +554,8 @@ EM QUESTÃO: preparar rascunhos permanentes por aula com base nos slides utiliza
 ### Revisão de 15/12 — arquitetura candidata
 
 Ver [revisão e matriz residual](portal/REVISAO_2026-12-15.md). Os serviços separados de atendimento, arquivos privados e QR estão somente na branch de homologação. Sem custos adicionais, sem ativação antes de emulador, IAM e homologação. Banco de EM QUESTÃO revisão 2 é o candidato vigente, mantido privadamente, não publicado. Preservar escolhas pedagógicas de etapas opcionais e exigir hipótese correspondente para reconsideração.
+
+
+## Avaliação de entregas por pares — 15/12/2026
+
+[Protocolo permanente e critérios de aceite](portal/AVALIACAO_PARES.md). Entrega individual por PDF ou link de arquivo/vídeo, avaliação opcional pelos pares, k configurável (3 padrão), participantes que entregaram e vínculo ativo, distribuição equilibrada exclusivamente por turma, sem autoavaliação, tarefa completa só com entrega e k avaliações realizadas. Média simples das k recebidas. Não imputar zeros por ausência de avaliações de terceiros, preservar pendências. Implantação somente após homologação.

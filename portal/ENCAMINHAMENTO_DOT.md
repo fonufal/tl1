@@ -152,3 +152,8 @@ EM QUESTÃO: preparar rascunhos permanentes por aula com base nos slides utiliza
 ## Atualização de 15/12 — tarefas restantes
 
 [Revisão e roteiro residual](REVISAO_2026-12-15.md) prevalecem para o estado de implementação. Candidato 35d9d35a692dba504b93fed69af10a2af49a6c56. Não repetir preparação do banco ou implementação dos serviços; corrigir somente falhas verificadas na homologação. Iniciar apenas por solicitação docente, sem custo e preservando produção.
+
+
+## Avaliação por pares de entregas — trabalho residual
+
+Executar somente a seção de homologação de [AVALIACAO_PARES.md](AVALIACAO_PARES.md), candidato bad883db3f1302e9566adfd7dbeb6dfb97065b72. Não reconstruir sorteio ou UI; corrigir falhas verificadas nos testes. Não usar estudantes reais nem adicionar contas de teste sem autorização.

@@ -99,3 +99,46 @@ function runRevisionTests(read, check, Encoder){
 }
 
 runRevisionTests(p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8'),(name,result)=>test(name,()=>assert.ok(result)),TextEncoder);
+
+
+// Test the actual configuration loaders of each independent Apps Script deployment.
+const pilotServices=[
+ ['Arquivos','portal/arquivos/Code.gs','config_','TL1_FILES_CONFIG'],
+ ['Atendimento','portal/atendimento/Code.gs','cfg_','TL1_BOOKING_CONFIG'],
+ ['Frequência','portal/frequencia/service/Code.gs','config_','TL1_ATTENDANCE_CONFIG']
+];
+const pilotFixture={
+ enabled:true,pilot:true,term:'piloto-20261215',classIds:['piloto-20261215-a','piloto-20261215-b'],
+ ownerEmail:'admin@example.test',testEmails:['a@example.test','b@example.test','c@example.test'],
+ apiKey:'fixture',projectId:'fixture',deliveryFolderId:'folder1',courseFolderId:'folder2',
+ firebaseApiKey:'fixture',calendarId:'fixture-calendar',primaryCalendarId:'official-calendar',
+ conflictCalendarIds:['fixture-calendar'],room:'fixture',meetUrl:'https://meet.google.com/abc-defg-hij'
+};
+for(const [label,path,loader,property] of pilotServices){
+ const source=readFileSync(new URL('../../'+path,import.meta.url),'utf8');
+ const load=new Function('PropertiesService','validKey','bookingSlots',source+'\nreturn '+loader+'();');
+ const read=overrides=>load({getScriptProperties:()=>({getProperty:key=>{
+   assert.equal(key,property);return JSON.stringify({...pilotFixture,...overrides});
+ }})},x=>typeof x==='string'&&/^[A-Za-z0-9_-]+$/.test(x),()=>[]);
+ test(label+': piloto aceita dois ou três estudantes distintos e normaliza lista',()=>{
+   assert.deepEqual(read({testEmails:[' A@example.test ','B@example.test']}).testEmails,['a@example.test','b@example.test']);
+   assert.deepEqual(read({}).testEmails,pilotFixture.testEmails);
+ });
+ test(label+': piloto rejeita lista vazia, excessiva, inválida, repetida ou com administrador',()=>{
+   for(const testEmails of [[],['a@example.test'],[...pilotFixture.testEmails,'d@example.test'],['a@example.test',' A@example.test '],['a@example.test',' ADMIN@example.test '],['a@example.test','x/y@example.test'],['a@example.test',null]])assert.throws(()=>read({testEmails}));
+   assert.throws(()=>read({ownerEmail:''}));
+ });
+ test(label+': piloto exige duas turmas fictícias distintas da oferta isolada',()=>{
+   for(const classIds of [[],['piloto-20261215-a'],['piloto-20261215-a','piloto-20261215-a'],['piloto-20261215-a','turma-real'],['piloto-20261215-a','piloto-20261216-b']])assert.throws(()=>read({classIds}));
+   assert.throws(()=>read({term:'2026.2'}));
+ });
+ test(label+': produção desabilitada e configuração anterior de produção preservadas',()=>{
+   assert.throws(()=>read({enabled:false}));
+   assert.equal(read({pilot:false,term:'2026.2',classIds:['turma-real'],testEmails:undefined}).pilot,false);
+ });
+}
+test('Atendimento: piloto não aceita calendário institucional principal',()=>{
+ const source=readFileSync(new URL('../../portal/atendimento/Code.gs',import.meta.url),'utf8');
+ const load=new Function('PropertiesService','bookingSlots',source+'\nreturn cfg_();');
+ assert.throws(()=>load({getScriptProperties:()=>({getProperty:()=>JSON.stringify({...pilotFixture,calendarId:pilotFixture.primaryCalendarId})})},()=>[]));
+});

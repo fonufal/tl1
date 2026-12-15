@@ -21,3 +21,7 @@ Decisão docente de 15/12/2026: iniciar uso progressivo dos módulos aprovados, 
 8. Consolidar matriz privada: aprovado, em implantação assistida, bloqueado/desativado, limitações, evidências, revisão ativa e ações corretivas. Se falhar, desativar somente flags afetadas, preservar históricos e recuperar regras/código a partir dos backups se necessário. Não forçar reset de main nem excluir registros.
 
 Estado inicial: CI da origem aprovado; integração Git preparada; configuração institucional, backups de dados/regras vigentes, publicação e ativação ainda não executadas nesta etapa. Não declarar portal implantado apenas por PR ou CI.
+
+## Primeira liberação entre ofertas
+
+O painel docente permanente abre antes da próxima oferta: somente administrador existente e Google verificado, sem turmas fictícias nem estudantes cadastrados. Preserve o arquivo de 2026.2 no SIGAA e os registros legados. A primeira configuração de produção inclui `enabled:false`, `pilotOnly:false`, `facultyWorkspaceEnabled:true`, `activeTerm:""` e `classIds:[]`. O painel permite selecionar oferta oficial, criar turma vazia, arquivar turmas sem excluir registros e configurar módulos. Matrículas e abertura discente ficam para as listas oficiais da oferta seguinte; integrações restritas seguem desligadas até suas condições operacionais. O acesso V2 discente não é aberto por qualquer ação do painel de configuração. Não se altera o piloto separado.

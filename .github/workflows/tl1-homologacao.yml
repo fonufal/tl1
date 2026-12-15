@@ -27,7 +27,7 @@ jobs:
       - name: Regras em ambiente sintético
         run: >
           npx firebase emulators:exec --project demo-tl1-portal --config portal/live/firebase.emulator.json --only firestore
-          'node portal/live/tests/firestore.rules.test.mjs && node portal/live/tests/legacy.rules.test.mjs && node --test portal/frequencia/firestore.test.mjs && TL1_PRESENTATION_RULESET=portal/live/firestore.candidate.rules node portal/apresentacoes/presentation.rules.test.mjs && node portal/acesso/tests/course-rules.test.mjs && TL1_COURSE_PILOT_TERM=1 node portal/acesso/tests/course-rules.test.mjs && node portal/tests/peer-acl.rules.test.mjs'
+          'node portal/live/tests/firestore.rules.test.mjs && node portal/live/tests/legacy.rules.test.mjs && node --test portal/frequencia/firestore.test.mjs && TL1_PRESENTATION_RULESET=portal/live/firestore.candidate.rules node portal/apresentacoes/presentation.rules.test.mjs && node portal/acesso/tests/course-rules.test.mjs && TL1_COURSE_PILOT_TERM=1 node portal/acesso/tests/course-rules.test.mjs && node portal/tests/peer-acl.rules.test.mjs && node --test portal/live/tests/faculty-workspace.rules.test.mjs'
       - name: Gerar pacote isolado sem publicação
         run: node portal/live/build-pilot-pages.mjs /tmp/_piloto-tl1
       - name: Verificar sintaxe de todos os módulos estáticos e serviços

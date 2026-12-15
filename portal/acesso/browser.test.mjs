@@ -22,7 +22,8 @@ const server=createServer(async(req,res)=>{
    export const login=()=>{state=new URLSearchParams(location.search).get('role');auth.currentUser={uid:state};listeners.forEach(f=>f(auth.currentUser))};
    export async function context(){
     if(state==='blocked')throw Object.assign(Error('Detalhe interno que nunca deve aparecer.'),{code:'portal/not-allowed'});
-    const admin=state==='admin',student=!admin;
+    const admin=['admin','faculty'].includes(state),student=!admin;
+    if(state==='faculty')return {uid:state,admin:true,isStudent:false,activeClassId:null,mainClassId:null,classes:[],config:{activeTerm:'',enabled:false,pilotOnly:false,facultyWorkspaceEnabled:true}};
     const active=state==='studentB'?'c2':'c1';
     const classes=[{id:'c1',label:'Turma fictícia A',term:'demo',role:student?'student':'admin',name:'<img src=x onerror=alert(1)>',scopes:[],courseLinks:[{title:'Referência sintética A',url:'https://example.test/a'},{title:'Teste inseguro',url:'javascript:alert(1)'}]},{id:'c2',label:'Turma fictícia B',term:'demo',role:student?'student':'admin',scopes:[],courseLinks:[{title:'Referência sintética B',url:'https://example.test/b'}]},{id:'old',label:'Turma arquivada fictícia',term:'demo-old',status:'archived',role:student?'historical':'admin',scopes:[]}];
     return {uid:state,admin,isStudent:student,activeClassId:student?active:null,mainClassId:active,classes:student?classes.filter(c=>[active,'old'].includes(c.id)):classes,config:{activeTerm:'demo'}};
@@ -45,7 +46,7 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
 try{
- for(const [label,options,role] of [['desktop',{viewport:{width:1440,height:900}},'admin'],['mobile Chromium',devices['Pixel 7'],'studentA'],['desktop em outra turma',{viewport:{width:1200,height:800}},'studentB'],['mobile Chromium menor',{viewport:{width:320,height:660},isMobile:true,hasTouch:true},'blocked']]){
+ for(const [label,options,role] of [['desktop',{viewport:{width:1440,height:900}},'admin'],['painel docente sem turma',{viewport:{width:900,height:720}},'faculty'],['mobile Chromium',devices['Pixel 7'],'studentA'],['desktop em outra turma',{viewport:{width:1200,height:800}},'studentB'],['mobile Chromium menor',{viewport:{width:320,height:660},isMobile:true,hasTouch:true},'blocked']]){
   const ua=await browser.newContext(options),p=await ua.newPage();
   await p.goto('http://127.0.0.1:'+server.address().port+'/portal/acesso/?role='+role+'&turma='+(role==='studentB'?'c1':'c2')+(role.startsWith('student')?'#curso':'#admin'));
   const btn=p.getByRole('button',{name:/Entrar com Google/i});
@@ -57,7 +58,8 @@ try{
    assert.equal(await p.locator('#private').isVisible(),false);
   }else{
    await p.locator('#private').waitFor();
-   assert.equal(await p.locator('#admin').isVisible(),role==='admin');
+   assert.equal(await p.locator('#admin').isVisible(),['admin','faculty'].includes(role));
+   if(role==='faculty'){await p.getByRole('heading',{name:'Ofertas, turmas e módulos'}).waitFor();assert.equal(await p.locator('#roster-tools').isVisible(),false);assert.equal(await p.locator('#notice-form').isVisible(),false);assert.equal(await p.getByRole('button',{name:'Selecionar oferta'}).isEnabled(),true);assert.equal(await p.getByRole('button',{name:'Salvar configuração dos módulos'}).isEnabled(),true);}
    assert.equal(await p.locator('#student-greeting img').count(),0);
    if(role==='admin'){
     await p.locator('#roster-tools').evaluate(details=>{details.open=true});

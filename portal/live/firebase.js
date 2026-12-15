@@ -33,9 +33,10 @@ export async function context(options={}){
  if(!email||u.emailVerified!==true||token.claims.email_verified!==true||token.signInProvider!=='google.com')throw Error('Use uma conta Google verificada.');
  stage('config');const [adminSnap,cfg]=await Promise.all([getDocFromServer(doc(db,'admins',u.uid)),getDocFromServer(doc(db,'portalV2Config','current'))]);
  assertActor();const admin=adminSnap.data()?.active===true;
- if(!cfg.exists()||cfg.data().enabled!==true)throw Error('O acesso ao portal ainda não está disponível.');
- const config=cfg.data(),ids=config.classIds,term=config.activeTerm;
  const pilotPath=typeof location!=='undefined'&&location.pathname.includes('/_piloto-tl1/');
+ const config=cfg.data(),ids=config?.classIds,term=config?.activeTerm;
+ const faculty=admin&&!pilotPath&&config?.facultyWorkspaceEnabled===true&&config?.pilotOnly===false;
+ if(!cfg.exists()||(!faculty&&config.enabled!==true))throw Error('O acesso ao portal ainda não está disponível.');
  if(pilotPath&&config.pilotOnly!==true)throw Error('Este endereço só funciona durante o piloto.');
  if(config.pilotOnly===true&&!admin&&(
     !validKey(term)||!/^piloto-[a-z0-9-]+$/.test(term)||!Array.isArray(ids)||ids.length!==2
@@ -353,4 +354,39 @@ export async function ownStudy(){
 }
 export async function requestAttendanceReview(classId,windowId,reason){
  await setDoc(cls(classId,'attendanceSchedule',windowId,'reviewRequests',user().uid),{reason:reason.trim(),createdAt:serverTimestamp()});
+}
+
+export async function saveFacultySetup(input){
+ const u=user(),actor=await getDocFromServer(doc(db,'admins',u.uid));
+ if(auth.currentUser?.uid!==u.uid||actor.data()?.active!==true)throw noAccess();
+ const ref=doc(db,'portalV2Config','current');
+ const flags=['courseLessonsEnabled','presentationsEnabled','quizEnabled','voiceStudyEnabled','attendanceCandidate'];
+ const term=String(input.term??'').trim(), label=String(input.label??'').trim(), id=String(input.id??'').trim();
+ if(term&&!/^20\d{2}\.[12]$/.test(term))throw Error('Use a oferta no formato AAAA.1 ou AAAA.2.');
+ if((id||label)&&(!term||!/^20\d{2}\.[12]-[a-z0-9-]{1,45}$/.test(id)||!id.startsWith(term+'-')||!label||label.length>80))throw Error('Informe o nome da turma e um identificador como '+(term||'AAAA.1')+'-a.');
+ return runTransaction(db,async tx=>{
+  const c=await tx.get(ref), data=c.data();
+  if(auth.currentUser?.uid!==u.uid||data?.pilotOnly!==false||data?.facultyWorkspaceEnabled!==true||data?.enabled!==false)throw Error('A configuração mudou; confira o estado do portal antes de salvar.');
+  if(data.activeTerm!==input.expectedTerm)throw Error('A oferta mudou; recarregue para conferir.');
+  const ids=data.classIds;
+  if(!Array.isArray(ids)||ids.length>30||ids.some(x=>!validKey(x)||x.startsWith('piloto-')))throw Error('Lista de turmas indisponível.');
+  const next={};
+  if(input.action==='term'){if(!term)throw Error('Informe o identificador oficial da oferta.');next.activeTerm=term;}
+  else if(input.action==='class'){
+   if(term!==data.activeTerm||!id||!label||ids.length>=30)throw Error('Ative a oferta correspondente antes de incluir uma turma.');
+   const target=cls(id), prev=await tx.get(target);
+   if(prev.exists()||ids.includes(id))throw Error('A turma já existe; nenhum registro foi sobrescrito.');
+   if(auth.currentUser?.uid!==u.uid)throw noAccess();
+   tx.set(target,{label,term,status:'active',courseLinks:[]});next.classIds=[...ids,id];
+  }else if(input.action==='archive'){
+   if(!ids.includes(id))throw Error('Selecione uma turma vinculada ao portal.');
+   const target=cls(id), prev=await tx.get(target);
+   if(!prev.exists()||prev.data().term!==term||prev.data().status==='archived')throw Error('A turma mudou; recarregue para conferir.');
+   if(auth.currentUser?.uid!==u.uid)throw noAccess();
+   tx.update(target,{status:'archived'});
+  }else if(input.action==='modules'){
+   for(const f of flags)next[f]=input.flags?.[f]===true;
+  }else throw Error('Operação inválida.');
+  if(Object.keys(next).length)tx.update(ref,next);
+ });
 }

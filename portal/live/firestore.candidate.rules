@@ -426,9 +426,10 @@ service cloud.firestore {
           && c.get('classIds', []) is list && c.classIds.size() == 2));
     }
     function portalScopeAllows(c, classId) {
-      return c.get('pilotOnly', false) == false || (c.get('pilotOnly', false) == true
+      return !(c.get('facultyWorkspaceEnabled', false) == true && c.get('enabled', false) == false)
+        && (c.get('pilotOnly', false) == false || (c.get('pilotOnly', false) == true
         && c.get('classIds', []) is list && classId in c.classIds
-        && classId.matches('^piloto-[a-z0-9-]+$'));
+        && classId.matches('^piloto-[a-z0-9-]+$')));
     }
     function portalActiveClass(config,c,classId) {
       let term = config.get('activeTerm','');

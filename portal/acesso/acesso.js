@@ -24,7 +24,7 @@ async function renderCourseRoute(page){
  const op=++courseRouteEpoch,profile=current,cls=selected();
  const lessons=$('course-lessons'),panel=$('course-admin');
  for(const element of [lessons,panel])element.replaceChildren();
- if(profile?.config?.courseLessonsEnabled!==true||!['curso','admin'].includes(page))return;
+ if(!cls||profile?.config?.courseLessonsEnabled!==true||!['curso','admin'].includes(page))return;
  try {
   const tools=await import('./course-ui.mjs');
   const isCurrent=()=>op===courseRouteEpoch&&current===profile&&selected()?.id===cls?.id;
@@ -114,7 +114,7 @@ let authEpoch=0;
 function clearPrivate(){
  ++courseRouteEpoch;
  ++epoch;current=null;$('private').hidden=true;$('landing').hidden=false;
- for(const id of ['latest-notice','notices','course-items','student-greeting','class-choice','notice-scope','teacher-modules','roster-class','course-lessons','course-admin'])$(id).replaceChildren();
+ for(const id of ['latest-notice','notices','course-items','student-greeting','class-choice','notice-scope','teacher-modules','roster-class','course-lessons','course-admin','offer-admin'])$(id).replaceChildren();
  $('home').querySelector('.student-context').textContent='';
  $('course-support').textContent='';refreshBooking();$('notice-form').reset();$('roster-form').reset();$('roster-status').textContent='';$('write-roster').disabled=true;
 }
@@ -133,7 +133,15 @@ watchAuth(async u=>{
  try{
   const ctx=await context({onStage:progress});if(op!==authEpoch)return;
   current=ctx;
-  if(!ctx.classes.length)throw Error('Não há turma configurada para este perfil.');
+  if(!ctx.classes.length&&!ctx.admin)throw Error('Não há turma configurada para este perfil.');
+  $('roster-tools').hidden=!ctx.classes.length;
+  $('notice-form').hidden=!ctx.classes.some(c=>c.status!=='archived');
+  if(ctx.admin&&ctx.config.facultyWorkspaceEnabled===true&&ctx.config.pilotOnly===false){
+   $('student-greeting').textContent='Olá, professor!';
+   const {renderOfferAdmin}=await import('./offer-admin.mjs');if(op!==authEpoch)return;
+   renderOfferAdmin($('offer-admin'),ctx,()=>current?.uid===ctx.uid);
+   if(!ctx.classes.length&&!location.hash)location.hash='admin';
+  }
   for(const cls of ctx.classes){const o=create('option',[cls.term,cls.label].filter(Boolean).join(' / '));o.value=cls.id;$('class-choice').append(o)}
   updateClassChooser(ctx);
   $('teacher-nav').hidden=!ctx.admin;

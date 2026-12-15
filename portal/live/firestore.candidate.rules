@@ -742,7 +742,8 @@ service cloud.firestore {
           && locationId.matches('[A-Za-z0-9_-]{1,64}') && attLocData();
       }
       match /attendanceSchedule/{windowId} {
-        allow get: if attEnabled() && (portalAdmin() || portalMember(classId));
+        allow get: if attEnabled() && (portalAdmin() || portalMember(classId)
+          || (portalHistorical(classId) && exists(attResultPath(request.auth.uid,windowId))));
         allow list: if portalAdmin() && attEnabled();
         allow create,update: if portalAdmin() && attEnabled() && attWindowData(windowId);
         match /reviewRequests/{uid} {

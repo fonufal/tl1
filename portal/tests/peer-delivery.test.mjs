@@ -46,3 +46,14 @@ test('contrato canônico de Drive e Docs',()=>{
  assert.throws(()=>externalDeliveryLink('https://drive.google.com/drive/folders/abc123'));
  assert.throws(()=>externalDeliveryLink('https://sigaa.sig.ufal.br/sigaa/'));
 });
+
+test('piloto ampliado: três entregantes, duas avaliações por trabalho e seis avaliações completas',()=>{
+ const plan=allocatePeers(participants(3),2,()=>.51);
+ assert.equal(plan.length,3);
+ assert.equal(plan.flatMap(x=>x.targets).length,6);
+ for(const x of plan){assert.equal(x.targets.length,2);assert.equal(new Set(x.targets).size,2);assert.ok(!x.targets.includes(x.ownTopic));assert.equal(plan.filter(y=>y.targets.includes(x.ownTopic)).length,2)}
+ const scores=Object.fromEntries(plan.map(x=>[x.uid,Object.fromEntries(x.targets.map(t=>[t,{grade:8,note:''}]))]));
+ assert.equal(pendingPeerReviews(plan,scores).length,0);
+ assert.ok(peerResults(plan,scores,2).every(x=>x.complete&&x.mean===8));
+ assert.throws(()=>allocatePeers(participants(3),3));
+});

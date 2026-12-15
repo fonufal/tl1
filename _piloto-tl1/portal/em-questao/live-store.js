@@ -248,8 +248,8 @@ export async function monitorAction(cid,old,action){
   if(action==='extend'){if(v.seconds+30>600)throw Error('Limite de dez minutos atingido.');tx.update(live(cid),{seconds:v.seconds+30,updatedAt:serverTimestamp()});}
   else tx.update(live(cid),{phase:'closed',closeMode:'monitor',updatedAt:serverTimestamp()});
  });
- const v=(await getDocFromServer(live(cid))).data();assertActor(uid);
- if(v?.runId!==old.runId||v.stepId!==old.stepId)throw Error('A etapa mudou. Confira o painel.');
- if(action==='extend'&&v.seconds<old.seconds+30||action==='close'&&!['closed','result','finalizing','ended'].includes(v.phase))throw Error('Operação não confirmada.');
+ // The committed transaction is authoritative. The teacher may already have advanced
+ // the live document; the listener renders its latest state independently.
+ assertActor(uid);
  return true;
 }

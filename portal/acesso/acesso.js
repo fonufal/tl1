@@ -122,9 +122,16 @@ watchAuth(async u=>{
  const op=++authEpoch;clearPrivate();
  $('login').disabled=Boolean(u);$('login').firstChild.textContent='ENTRAR COM GOOGLE ';
  if(!u){$('login-note').textContent='Entre com a conta Google autorizada pela disciplina.';return}
- $('login-note').textContent='Verificando o vínculo no servidor.';
+ const stages={token:'Validando sessão Google',config:'Consultando configuração do portal',assignment:'Consultando a turma autorizada',roles:'Verificando papéis e vínculos',classes:'Consultando turmas',binding:'Confirmando vínculo discente',confirmation:'Relendo confirmação do servidor',ready:'Autorização confirmada'};
+ let timer;const progress=key=>{
+  if(op!==authEpoch)return;
+  clearTimeout(timer);const label=stages[key]||'Verificando o vínculo no servidor';
+  $('login-note').textContent=label+'.';
+  if(key!=='ready')timer=setTimeout(()=>{if(op===authEpoch)$('login-note').textContent=label+'. A resposta está demorando; o acesso ainda não foi confirmado.'},10000);
+ };
+ progress('token');
  try{
-  const ctx=await context();if(op!==authEpoch)return;
+  const ctx=await context({onStage:progress});if(op!==authEpoch)return;
   current=ctx;
   if(!ctx.classes.length)throw Error('Não há turma configurada para este perfil.');
   for(const cls of ctx.classes){const o=create('option',[cls.term,cls.label].filter(Boolean).join(' / '));o.value=cls.id;$('class-choice').append(o)}
@@ -141,7 +148,7 @@ watchAuth(async u=>{
   clearPrivate();$('login-note').textContent=['permission-denied','portal/not-allowed'].includes(e?.code)?'Esta conta não tem acesso ao portal. Troque de conta ou consulte o professor.':e?.code==='unavailable'?'Sem conexão com o servidor. Tente novamente.':e?.code?'Não foi possível confirmar o vínculo. Tente novamente.':String(e.message||'Falha ao confirmar o vínculo.');
   $('login').firstChild.textContent='TROCAR CONTA ';
   $('login').disabled=false;
- }
+ }finally{clearTimeout(timer)}
 });
 $('login').addEventListener('click',async()=>{
  $('login').disabled=true;

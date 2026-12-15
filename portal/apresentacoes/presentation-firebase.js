@@ -1,6 +1,6 @@
 import {auth,db,context,watchAuth,login,logout} from '../live/firebase.js';
 import {doc,collection,getDocFromServer,getDocsFromServer,query,where,writeBatch,runTransaction,serverTimestamp,Timestamp,onSnapshot,increment} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
-import {activityInput,restrictedLink,validGrade,validId,voteSummary,shuffled,presentationTargets} from './presentation-core.mjs';
+import {activityInput,restrictedLink,externalDeliveryLink,validGrade,validId,voteSummary,shuffled,presentationTargets} from './presentation-core.mjs';
 export {watchAuth,login,logout};
 function safe(x){if(!validId(x))throw Error('Identificador inválido.');return x;}
 function self(){const u=auth.currentUser;if(!u)throw Error('Entre com a conta Google autorizada.');return u;}
@@ -48,11 +48,12 @@ export async function saveActivity(classes,input,{id=null}={}){
   const topicReads=await Promise.all(targets.map((c,k)=>Promise.all((prev[k].data()?.topicIds??[]).map(t=>tx.get(base(c,id,'topics',safe(t)))))));
   targets.forEach((c,k)=>{
    const old=prev[k].data(),oldTopics=topicReads[k],a=base(c,id);
+   if(old?.locked&&old.peerReviewCount>0)throw Error('Distribuição de avaliações já preparada; preserve a configuração.');
    if(old&&old.scope.length!==targets.length)throw Error('O escopo original deve ser mantido.');
    if(old&&JSON.stringify([...old.scope].sort())!==JSON.stringify([...targets].sort()))throw Error('O escopo original deve ser mantido.');
    const hasReservation=oldTopics.some(t=>t.data()?.taken);
    if(hasReservation&&(old.kind!==x.kind||old.mode!==x.mode||oldTopics.length!==x.topics.length||oldTopics.some((t,i)=>t.data()?.label!==x.topics[i])))throw Error('Esta atividade já tem reservas. Mantenha a lista e o tipo, ou crie uma nova.');
-   tx.set(a,{name:x.name,instructions:x.instructions,kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer,date:x.date,deadline:x.deadlineMillis===null?null:Timestamp.fromMillis(x.deadlineMillis),scope:targets,topicIds,published:old?.published===true,locked:old?.locked===true,updatedAt:serverTimestamp(),createdAt:old?.createdAt??serverTimestamp(),createdBy:old?.createdBy??self().uid});
+   tx.set(a,{name:x.name,instructions:x.instructions,kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer,peerReviewCount:x.peerReviewCount,peerDeadline:x.peerDeadlineMillis===null?null:Timestamp.fromMillis(x.peerDeadlineMillis),date:x.date,deadline:x.deadlineMillis===null?null:Timestamp.fromMillis(x.deadlineMillis),scope:targets,topicIds,published:old?.published===true,locked:old?.locked===true,updatedAt:serverTimestamp(),createdAt:old?.createdAt??serverTimestamp(),createdBy:old?.createdBy??self().uid});
    x.topics.forEach((label,i)=>{if(oldTopics[i]?.data()?.label!==label)tx.set(base(c,id,'topics',topicIds[i]),{label,position:i,taken:false});});
    oldTopics.slice(x.topics.length).forEach(t=>tx.delete(t.ref));
   });
@@ -101,9 +102,10 @@ export async function joinGroup(c,a,code){
 export async function submit(c,a,t,input){
  if(input.destination==='sigaa'){
   if(!input.reference?.trim()||input.reference.length>240)throw Error('Informe a referência da entrega privada já realizada no SIGAA.');
- }else if(input.confirmRestricted!==true)throw Error('Confirme que o arquivo foi compartilhado somente com as pessoas autorizadas.');
- const dest=input.destination==='sigaa'?'sigaa':'drive';
- const docData={destination:dest,format:input.format,link:dest==='drive'?restrictedLink(input.link,input.format):'',reference:dest==='sigaa'?input.reference.trim():'',submittedBy:self().uid,submittedAt:serverTimestamp()};
+ }else if(input.confirmRestricted!==true)throw Error('Confirme que o material pode ser acessado pelos avaliadores autorizados.');
+ const dest=input.destination==='sigaa'?'sigaa':input.destination==='external'?'external':'drive';
+ if(dest==='external'&&input.format!=='link')throw Error('Links externos usam o formato link.');
+ const docData={destination:dest,format:input.format,link:dest==='drive'?restrictedLink(input.link,input.format):dest==='external'?externalDeliveryLink(input.link):'',reference:dest==='sigaa'?input.reference.trim():'',submittedBy:self().uid,submittedAt:serverTimestamp()};
  if(!['pdf','link'].includes(input.format))throw Error('Informe o formato da entrega.');
  const ref=base(c,a,'submissions',safe(t));
  await runTransaction(db,async tx=>{const s=await tx.get(ref);if(s.exists())throw Error('Entrega já registrada. Solicite revisão ao professor.');tx.set(ref,docData);});
@@ -130,6 +132,7 @@ export async function deliveryRows(c,a){
  return reservations.filter(r=>r.status==='active').map(r=>({reservation:r,participants:claims.filter(x=>x.topicId===r.id),submission:submissions.find(x=>x.id===r.id),review:reviews.find(x=>x.id===r.id)}));
 }
 export async function writeReview(c,a,t,grade,note){
+ if((await read(base(c,a)))?.peerReviewCount>0)throw Error('Use o painel de avaliação por pares desta atividade.');
  if(!validGrade(grade)||typeof note!=='string'||note.length>3000)throw Error('Nota ou devolutiva inválida.');
  const ref=base(c,a,'reviews',safe(t));await runTransaction(db,async tx=>{
   const old=await tx.get(ref);
@@ -138,6 +141,7 @@ export async function writeReview(c,a,t,grade,note){
  });return read(ref);
 }
 export async function releaseDelivery(c,a,t,row){
+ if((await read(base(c,a)))?.peerReviewCount>0)throw Error('Use a liberação de resultados da avaliação por pares.');
  if(!row.review||!validGrade(row.review.grade))throw Error('Falta uma devolutiva válida.');
  const batch=writeBatch(db);
  batch.update(base(c,a,'reviews',t),{confirmed:true,confirmedBy:self().uid,confirmedAt:serverTimestamp()});

@@ -19,7 +19,9 @@ export function activityInput(x){
  if(new Set(topics.map(t=>t.normalize('NFKC').toLocaleLowerCase('pt-BR'))).size!==topics.length)throw Error('Remova tópicos duplicados.');
  if(x.date&&(!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!Number.isFinite(Date.parse(x.date+'T00:00:00Z'))||new Date(x.date+'T00:00:00Z').toISOString().slice(0,10)!==x.date))throw Error('Data civil inválida.');
  if(x.kind==='delivery'&&(!Number.isFinite(x.deadlineMillis)||x.deadlineMillis<=0))throw Error('Informe o prazo de entrega.');
- return {name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
+ const peerReviewCount=x.kind==='delivery'&&x.peer===true?Number(x.peerReviewCount??3):0;
+ if(peerReviewCount&&(!bounded(peerReviewCount,1,10)||x.mode!=='individual'||!Number.isFinite(x.peerDeadlineMillis)||x.peerDeadlineMillis<=x.deadlineMillis))throw Error('Avaliação de entregas: atividade individual, 1 a 10 avaliações e prazo posterior à entrega.');
+ return {peerReviewCount,peerDeadlineMillis:peerReviewCount?x.peerDeadlineMillis:null,name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
 }
 export function restrictedLink(input,format='link'){
  let url;
@@ -50,3 +52,15 @@ export function remaining(openedAtMs,seconds,now=Date.now()){
 }
 function csvCell(v){return '"'+String(v??'').replace(/^[\s\uFEFF]*[=+\-@\t\r\n]/,"'$&").replace(/"/g,'""')+'"';}
 export function toCsv(rows){return '\ufeff'+rows.map(row=>row.map(csvCell).join(';')).join('\r\n');}
+
+export function externalDeliveryLink(input){
+ let u;try{u=new URL(String(input).trim())}catch{throw Error('Informe um link HTTPS válido.')}
+ if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>2048||!u.hostname.includes('.')||/^(?:localhost|.*\.(?:local|internal))$/i.test(u.hostname)||/^[\d.]+$/.test(u.hostname))throw Error('Use um endereço HTTPS de arquivo ou vídeo.');
+ if(['youtube.com','www.youtube.com','m.youtube.com','youtu.be'].includes(u.hostname)){
+  const v=u.hostname==='youtu.be'?u.pathname.match(/^\/([A-Za-z0-9_-]{11})\/?$/)?.[1]:u.pathname==='/watch'?u.searchParams.get('v'):u.pathname.match(/^\/(?:shorts|live)\/([A-Za-z0-9_-]{11})\/?$/)?.[1];
+  if(!v||!/^[A-Za-z0-9_-]{11}$/.test(v))throw Error('Informe o endereço de um vídeo do YouTube.');
+  return 'https://www.youtube.com/watch?v='+v;
+ }
+ if(u.hostname==='drive.google.com'||u.hostname==='docs.google.com')return restrictedLink(u.href,'link');
+ return u.href;
+}

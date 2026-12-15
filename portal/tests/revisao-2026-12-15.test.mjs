@@ -111,13 +111,14 @@ const pilotFixture={
  enabled:true,pilot:true,term:'piloto-20261215',classIds:['piloto-20261215-a','piloto-20261215-b'],
  ownerEmail:'admin@example.test',testEmails:['a@example.test','b@example.test','c@example.test'],
  apiKey:'fixture',projectId:'fixture',deliveryFolderId:'folder1',courseFolderId:'folder2',
- firebaseApiKey:'fixture',calendarId:'fixture-calendar',primaryCalendarId:'official-calendar',
- conflictCalendarIds:['fixture-calendar'],room:'fixture',meetUrl:'https://meet.google.com/abc-defg-hij'
+ firebaseApiKey:'fixture',calendarAccess:'app-created',externalConflictsPolicy:'manual-confirmed',calendarId:'c_fixture@group.calendar.google.com',primaryCalendarId:'official-calendar',
+ conflictCalendarIds:['c_fixture@group.calendar.google.com'],room:'fixture',meetUrl:'https://meet.google.com/abc-defg-hij'
 };
 for(const [label,path,loader,property] of pilotServices){
  const source=readFileSync(new URL('../../'+path,import.meta.url),'utf8');
  const load=new Function('PropertiesService','validKey','bookingSlots',source+'\nreturn '+loader+'();');
  const read=overrides=>load({getScriptProperties:()=>({getProperty:key=>{
+   if(label==='Atendimento'&&key==='TL1_BOOKING_APP_CALENDAR_ID')return pilotFixture.calendarId;
    assert.equal(key,property);return JSON.stringify({...pilotFixture,...overrides});
  }})},x=>typeof x==='string'&&/^[A-Za-z0-9_-]+$/.test(x),()=>[]);
  test(label+': piloto aceita dois ou três estudantes distintos e normaliza lista',()=>{
@@ -207,4 +208,12 @@ test('Reconciliação de arquivos de pares não oferece concessões diretas',()=
  const f=privatePdfFixture(),row=f.get(['portalV2Offers',f.c.term,'fileAcl',f.id]);
  row.peerReaders=[{uid:'reviewer',email:'reviewer@example.test'}];
  assert.deepEqual(f.run.aclDesired_(f.c,'owner-token',row,f.portal),{base:[f.c.ownerEmail,'author@example.test'],desired:[]});
+});
+
+test('Atendimento: exige agenda criada e confirmada e não permite ampliar o escopo ou usar agenda principal',()=>{
+ const source=readFileSync(new URL('../../portal/atendimento/Code.gs',import.meta.url),'utf8');
+ const load=new Function('PropertiesService','bookingSlots',source+'\nreturn cfg_();');
+ const run=(overrides={},marker=pilotFixture.calendarId)=>load({getScriptProperties:()=>({getProperty:k=>k==='TL1_BOOKING_APP_CALENDAR_ID'?marker:JSON.stringify({...pilotFixture,...overrides})})},()=>[]);
+ assert.equal(run().calendarId,pilotFixture.calendarId);
+ for(const [overrides,marker] of [[{calendarAccess:'broad'}],[{conflictCalendarIds:[pilotFixture.calendarId,'other']}],[{},'different@group.calendar.google.com'],[{pilot:false,term:'2026.2',externalConflictsPolicy:undefined}]])assert.throws(()=>run(overrides,marker));
 });

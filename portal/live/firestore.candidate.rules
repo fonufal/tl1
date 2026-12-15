@@ -865,7 +865,7 @@ service cloud.firestore {
     }
     function peerOpenReceipt(c,a,generation) {
       let r=get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerAccessReceipts/current).data;
-      return r.kind=='open' && r.generation==generation && r.deadline==get(pActivity(c,a)).data.peerDeadline
+      return portalConfigData().get('peerPrivateViewerEnabled',false)==true && r.kind=='open' && r.get('deliveryMode','')=='private-viewer' && r.generation==generation && r.deadline==get(pActivity(c,a)).data.peerDeadline
         && r.rosterRevision==portalClassRecord(c).get('rosterRevision',0) && r.verifiedAt is timestamp && request.time<r.verifiedAt+duration.value(10,'m');
     }
     function pCommonDelivery(c,a) { let x=get(pActivity(c,a)).data; return peerDeliveryOn() && x.get('commonDelivery',false)==true && x.kind=='delivery' && x.mode=='individual' && request.time<x.deadline; }

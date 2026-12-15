@@ -1,0 +1,89 @@
+// Separate Apps Script deployment; never use the Calendar deployment's OAuth grant.
+function config_(){
+ const c=JSON.parse(PropertiesService.getScriptProperties().getProperty('TL1_ATTENDANCE_CONFIG')||'{}');
+ if(c.enabled!==true||!c.projectId||!c.apiKey||typeof c.pilot!=='boolean'||!c.term||!Array.isArray(c.classIds)||!c.classIds.length||c.classIds.length>2)throw Error('Closed');
+ if(c.pilot&&(!/^piloto-\d{8}$/.test(c.term)||c.classIds.length!==2||!Array.isArray(c.testEmails)||c.testEmails.length!==2||c.classIds.some(id=>!id.startsWith(c.term+'-'))))throw Error('Closed');
+ if(!c.pilot&&!/^\d{4}\.[12]$/.test(c.term))throw Error('Closed');
+ return c;
+}
+function request_(url,token,body,method='post'){
+ const options={method,headers:{Authorization:'Bearer '+token},muteHttpExceptions:true,followRedirects:false};
+ if(body!==undefined){options.contentType='application/json';options.payload=JSON.stringify(body)}
+ const r=UrlFetchApp.fetch(url,options);
+ if(r.getResponseCode()!==200)throw Error('Server rejected request');
+ return JSON.parse(r.getContentText());
+}
+function identify_(c,token){
+ if(typeof token!=='string'||token.length>12000||token.split('.').length!==3)throw Error('Invalid');
+ const claims=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(token.split('.')[1])).getDataAsString());
+ if(claims.aud!==c.projectId||claims.iss!=='https://securetoken.google.com/'+c.projectId||!claims.sub||claims.exp<=Date.now()/1000||claims.email_verified!==true||claims.firebase?.sign_in_provider!=='google.com')throw Error('Invalid');
+ const r=UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key='+encodeURIComponent(c.apiKey),{method:'post',contentType:'application/json',payload:JSON.stringify({idToken:token}),muteHttpExceptions:true,followRedirects:false});
+ if(r.getResponseCode()!==200)throw Error('Invalid');
+ const u=JSON.parse(r.getContentText()).users?.[0],email=String(u?.email||'').toLowerCase();
+ if(!u||u.localId!==claims.sub||u.disabled===true||u.emailVerified!==true||email!==String(claims.email).toLowerCase()||(u.validSince&&+u.validSince>+claims.auth_time))throw Error('Invalid');
+ if(c.pilot&&!c.testEmails.map(x=>x.toLowerCase()).includes(email))throw Error('Invalid');
+ return {uid:u.localId,email};
+}
+function val_(x){if(!x)return null;for(const k of ['stringValue','booleanValue','timestampValue','doubleValue'])if(k in x)return x[k];if('integerValue'in x)return Number(x.integerValue);if('arrayValue'in x)return (x.arrayValue.values||[]).map(val_);return null}
+function fields_(doc){return Object.fromEntries(Object.entries(doc?.fields||{}).map(([k,v])=>[k,val_(v)]))}
+function fieldsOut_(obj){return Object.fromEntries(Object.entries(obj).map(([k,v])=>[k,typeof v==='number'?{integerValue:String(v)}:typeof v==='boolean'?{booleanValue:v}:{stringValue:v}]))}
+function db_(c){return 'https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(c.projectId)+'/databases/(default)/documents'}
+function name_(c,parts){
+ if(parts.some(s=>typeof s!=='string'||!s||s.length>254||s.includes('/')||s==='.'||s==='..'))throw Error('Invalid');
+ return 'projects/'+c.projectId+'/databases/(default)/documents/'+parts.join('/');
+}
+function read_(c,owner,tx,paths){
+ // Firestore batchGet uses NDJSON or a JSON array, depending on gateway.
+ const r=UrlFetchApp.fetch(db_(c)+':batchGet',{method:'post',headers:{Authorization:'Bearer '+owner},contentType:'application/json',payload:JSON.stringify({documents:paths,transaction:tx}),muteHttpExceptions:true,followRedirects:false});
+ if(r.getResponseCode()!==200)throw Error('Read rejected');
+ const raw=r.getContentText();let entries;
+ try{const parsed=JSON.parse(raw);entries=Array.isArray(parsed)?parsed:[parsed]}catch(_){entries=raw.trim().split('\n').map(JSON.parse)}
+ const out=new Map(entries.map(x=>[x.found?.name||x.missing,x.found?fields_(x.found):null]));
+ if(paths.some(p=>!out.has(p)))throw Error('Incomplete read');
+ return paths.map(p=>out.get(p));
+}
+function mark_(c,who,phase,position){
+ if(!['start','end'].includes(phase))throw Error('Invalid');
+ const owner=ScriptApp.getOAuthToken(),base=db_(c),tx=request_(base+':beginTransaction',owner,{options:{readWrite:{}}}).transaction;
+ if(!tx)throw Error('Transaction unavailable');
+ let committed=false;
+ try{
+  const configPath=name_(c,['portalV2Config','current']),assignPath=name_(c,['portalV2Offers',c.term,'emailAssignments',who.email]);
+  const [portal,assignment]=read_(c,owner,tx,[configPath,assignPath]);
+  if(portal?.enabled!==true||portal.attendanceCandidate!==true||portal.attendanceAutoEnabled!==true||portal.activeTerm!==c.term||Boolean(portal.pilotOnly)!==c.pilot||!Array.isArray(portal.classIds)||!c.classIds.includes(assignment?.classId)||!portal.classIds.includes(assignment.classId)||assignment.active!==true)throw Error('Closed');
+  if(c.pilot&&(!Number.isFinite(Date.parse(portal.pilotUntil))||Date.parse(portal.pilotUntil)<=Date.now()))throw Error('Closed');
+  const id=assignment.classId,p=['portalV2Classes',id],date=attendanceDate(Date.now()),wid=date+'-'+phase;
+  const [cl,en,member,window,old]=read_(c,owner,tx,[name_(c,p),name_(c,[...p,'eligibleEmails',who.email]),name_(c,[...p,'members',who.uid]),name_(c,[...p,'attendanceSchedule',wid]),name_(c,[...p,'histories',who.uid,'attendance',wid])]);
+  if(cl?.term!==c.term||(cl.status??'active')!=='active'||en?.active!==true||en.uid!==who.uid||member?.email!==who.email)throw Error('Denied');
+  if(!window||window.date!==date||window.phase!==phase||window.cancelled!==false)return 'closed';
+  if(old?.state==='present')return 'confirmed';
+  if(old)return 'review'; // Never overwrite administrative entries, including absences.
+  const [loc]=read_(c,owner,tx,[name_(c,[...p,'locations',window.locationId])]);
+  const state=evaluateAttendance(position,window,loc,Date.now());
+  if(state!=='compatible')return state;
+  // Recheck time at commit boundary. Transaction reads prevent concurrent roster, window,
+  // location or prior receipt changes. No client write permission is added.
+  if(evaluateAttendance(position,window,loc,Date.now())!=='compatible')return 'closed';
+  const resultName=name_(c,[...p,'histories',who.uid,'attendance',wid]),auditId=wid+'-1',auditName=name_(c,[...p,'attendanceAudit',who.uid,'changes',auditId]);
+  const rec={state:'present',date,phase,origin:'qr',version:1,auditId};
+  const audit={state:'present',previous:'unheld',reason:'Validação automática por janela e perímetro',windowId:wid,uid:who.uid,actor:'attendance-service',version:1};
+  const writes=[{update:{name:resultName,fields:fieldsOut_(rec)},currentDocument:{exists:false},updateTransforms:[{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}]},{update:{name:auditName,fields:fieldsOut_(audit)},currentDocument:{exists:false},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}];
+  const response=request_(base+':commit',owner,{transaction:tx,writes});
+  if(!response.commitTime||response.writeResults?.length!==2)throw Error('No receipt');
+  committed=true;return 'confirmed';
+ }finally{if(!committed)try{request_(base+':rollback',owner,{transaction:tx})}catch(_){}}
+}
+function page_(state,c){
+ const labels={confirmed:'Presença registrada. Dois tempos confirmados.',closed:'A chamada não está aberta. Nenhuma presença registrada.',uncertain:'A precisão da localização é insuficiente. Tente novamente ou solicite conferência.',outside:'A localização informada não está compatível com o perímetro. Solicite conferência, se necessário.',review:'Já existe um registro nesta etapa. Consulte seu histórico ou solicite conferência.',error:'Não foi possível confirmar a presença. Consulte o histórico antes de repetir.'};
+ const href=c?.pilot?'https://fonufal.github.io/tl1/_piloto-tl1/portal/frequencia/candidata.html':'https://fonufal.github.io/tl1/portal/frequencia/candidata.html';
+ return HtmlService.createHtmlOutput('<html lang="pt-BR"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#f7f6f3;color:#111;font:18px Arial;padding:32px}h1{font-size:42px;letter-spacing:-.04em}a{color:#111}</style><h1>CHAMADA</h1><p>'+labels[state]+'</p><a target="_top" href="'+href+'">Consultar histórico ↗</a></html>').setTitle('Frequência | TL1')
+}
+function doGet(){return page_('closed')}
+function doPost(e){
+ let c;
+ try{c=config_();const p=e?.parameter||{},who=identify_(c,p.token);
+  if(typeof p.position!=='string'||p.position.length>300)throw Error('Invalid');
+  const pos=JSON.parse(p.position);if(Object.keys(pos).sort().join(',')!=='accuracy,latitude,longitude')throw Error('Invalid');
+  return page_(mark_(c,who,p.phase,pos),c);
+ }catch(_){return page_('error',c)}
+}

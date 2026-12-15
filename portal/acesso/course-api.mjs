@@ -62,6 +62,7 @@ export async function saveCourseDraft(profile,input,expected=0){
 }
 export async function publishCourseDraft(profile,{draft,targetIds,aclConfirmed}){
  const fresh=await freshAdmin(profile),ids=selectTargets(fresh,draft,targetIds);
+ if(draft.pdfId&&(fresh.config.courseVerifyEnabled===true||fresh.config.courseManualAclAllowed!==true))throw Error('A publicação de PDF exige verificação do serviço ou autorização explícita para conferência manual.');
  const allowed=publicLesson(draft,aclConfirmed);
  const proposed={...allowed,availableAt:Timestamp.fromMillis(allowed.availableAt)};
  const ref=draftRef(draft.term,draft.scope,draft.lessonId);

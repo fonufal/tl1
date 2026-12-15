@@ -154,68 +154,52 @@ function uploadDelivery(form){
  }catch(e){return {confirmed:false,message:'Não foi possível confirmar a entrega. Confira o prazo, o arquivo e o histórico; se persistir, procure o docente.'}}
 }
 function publishCourse(token,raw){
+ let stage='autorização';
  try{
   const c=config_(),who=identify_(c,token),p=portal_(c,token);admin_(c,token,who);
   if(p.courseLessonsEnabled!==true||p.courseVerifyEnabled!==true||typeof raw!=='string'||raw.length>2000)throw Error('Closed');
-  const v=JSON.parse(raw),ids=[...new Set(v.targetIds||[])];
+  stage='seleção de turmas';const v=JSON.parse(raw),ids=[...new Set(v.targetIds||[])];
   if(v.term!==c.term||!validKey(v.lessonId)||!validKey(v.scope)||!Number.isInteger(v.revision)||v.revision<1||!ids.length||ids.length>2||ids.some(id=>!c.classIds.includes(id))||v.scope!=='TODAS'&&(ids.length!==1||ids[0]!==v.scope))throw Error('Invalid');
   const lock=LockService.getScriptLock();if(!lock.tryLock(20000))throw Error('Busy');
   try{
-   const draftPath=['portalV2CourseOffers',c.term,'drafts',v.scope+':'+v.lessonId],draft=get_(c,token,draftPath);
+   stage='rascunho e horário';const draftPath=['portalV2CourseOffers',c.term,'drafts',v.scope+':'+v.lessonId],draft=get_(c,token,draftPath);
    if(!draft||draft.revision!==v.revision||draft.term!==c.term||draft.scope!==v.scope||draft.lessonId!==v.lessonId)throw Error('Draft changed');
    const availableAt=publicationTime(draft);
    if(Date.parse(availableAt)>Date.now()||!draft.pdfId||draft.state!=='ministrada')throw Error('Invalid');
    const dest=ids.map(id=>['portalV2Classes',id,'courseLessons',v.lessonId]),prior=dest.map(path=>get_(c,token,path));
    const indices=ids.map((_,i)=>i).filter(i=>!(v.scope==='TODAS'&&prior[i]?.sourceScope===ids[i]));
    if(!indices.length)return {confirmed:true,published:0,preserved:ids.length};
-   verifyFolder_(c.courseFolderId,c);pdfMeta_(draft.pdfId,c.courseFolderId);
-   const readers=new Set(),enrollmentPaths=[],assignmentPaths=[],classRevisions=[];
+   stage='pasta e PDF';verifyFolder_(c.courseFolderId,c);pdfMeta_(draft.pdfId,c.courseFolderId);
+   stage='lista de leitores';const readers=new Set(),classRevisions=[];
    for(const i of indices){
     const cls=get_(c,token,['portalV2Classes',ids[i]]);
     if(cls?.term!==c.term||(cls.status??'active')!=='active')throw Error('Denied');
     classRevisions.push({id:ids[i],revision:cls.rosterRevision??0});
     for(const row of list_(c,token,['portalV2Classes',ids[i],'eligibleEmails']))if(row.active===true){
-     if(!row.id.includes('@'))throw Error('Invalid roster');const email=row.id.toLowerCase();if(readers.has(email))throw Error('Conflicting roster');readers.add(email);enrollmentPaths.push(['portalV2Classes',ids[i],'eligibleEmails',email]);assignmentPaths.push(['portalV2Offers',c.term,'emailAssignments',email]);
+     if(!row.id.includes('@'))throw Error('Invalid roster');const email=row.id.toLowerCase();if(readers.has(email))throw Error('Conflicting roster');readers.add(email);
     }
    }
    if(!readers.size||c.pilot&&[...readers].some(x=>!c.testEmails.map(s=>s.toLowerCase()).includes(x)))throw Error('Invalid roster');
    readers.delete(c.ownerEmail.toLowerCase());
-   const owner=aclToken_(c),binding={kind:'slides',lessonId:v.lessonId,classes:indices.map(i=>ids[i]).sort()};
+   stage='diário privado';const owner=aclToken_(c),binding={kind:'slides',lessonId:v.lessonId,classes:indices.map(i=>ids[i]).sort()};
    const journal=aclRecord_(c,owner,draft.pdfId,binding);journal.intentUntil=new Date(Date.now()+3600000).toISOString();aclPersist_(c,owner,journal);
    const desired=[...readers].sort().map(e=>aclLease_(e,'slides',aclWeek_(Date.now())));
-   const activeReaders=aclCourseReaders_(c,owner,binding.classes);
+   stage='vínculos vigentes';const activeReaders=aclCourseReaders_(c,owner,binding.classes);
    if(aclStable_(activeReaders)!==aclStable_([...readers].sort()))throw Error('Vínculo alterado');
-   const result=aclReconcile_(c,owner,journal,desired,[c.ownerEmail.toLowerCase()],{maxChanges:20});
+   stage='permissões do Drive';const result=aclReconcile_(c,owner,journal,desired,[c.ownerEmail.toLowerCase()],{maxChanges:20});
    if(!result.done)return {confirmed:false,more:true,message:'Preparando permissões dos slides. Retomando o mesmo arquivo…'};
    if(!exactReaders(perms_(draft.pdfId),c.ownerEmail,[...readers]))throw Error('ACL incompleta');
+   // Certify this exact draft/roster. Only the authenticated teacher SDK publishes.
+   stage='recibo de conferência';
+   const finalDraft=get_(c,token,draftPath);
+   if(finalDraft?.revision!==v.revision||finalDraft.pdfId!==draft.pdfId||classRevisions.some(x=>(get_(c,token,['portalV2Classes',x.id])?.rosterRevision??0)!==x.revision))throw Error('State changed');
+   if(aclStable_(aclCourseReaders_(c,owner,binding.classes))!==aclStable_([...readers].sort())||!exactReaders(perms_(draft.pdfId),c.ownerEmail,[...readers]))throw Error('ACL changed');
    journal.publication={lessonId:v.lessonId,scope:v.scope,draftRevision:v.revision,rosterRevisions:Object.fromEntries(classRevisions.map(x=>[x.id,x.revision]))};journal.publicationVerifiedAt=new Date().toISOString();aclPersist_(c,owner,journal);
-   const tx=request_(base_(c)+':beginTransaction',token,{options:{readWrite:{}}},'post').transaction;
-   let committed=false;
-   try{
-    const all=txRead_(c,token,tx,[draftPath,...dest,...classRevisions.map(x=>['portalV2Classes',x.id])]);
-    const stored=all[0],actual=all.slice(1,1+dest.length),classDocs=all.slice(1+dest.length);
-    if(classDocs.some((x,i)=>(x?.rosterRevision??0)!==classRevisions[i].revision))throw Error('Roster changed');
-    if(stored?.revision!==v.revision||stored.pdfId!==draft.pdfId||actual.some((x,i)=>(x?.revision??0)!==(prior[i]?.revision??0)))throw Error('State changed');
-    // Re-read all authorizations in the same transaction, in bounded batches.
-    // Firestore rules still enforce the teacher role and publication revision.
-    for(let start=0;start<enrollmentPaths.length;start+=30){const en=enrollmentPaths.slice(start,start+30),as=assignmentPaths.slice(start,start+30),rows=txRead_(c,token,tx,[...en,...as]);for(let j=0;j<en.length;j++)if(rows[j]?.active!==true||rows[j+en.length]?.active!==true||rows[j+en.length]?.classId!==en[j][1])throw Error('Roster changed')}
-    if(!exactReaders(perms_(draft.pdfId),c.ownerEmail,[...readers]))throw Error('ACL changed');
-    const writes=[],expected=[];
-    for(const i of indices){
-     if(actual[i]?.sourceScope===v.scope&&actual[i]?.draftRevision===v.revision)continue;
-     const rev=(actual[i]?.revision??0)+1,{term,lessonId,date,state,unit,title,description,readings,pdfId}=stored;
-     const row={term,lessonId,sourceScope:v.scope,date,state,unit,title,description,readings,pdfId,downloadVerified:true,revision:rev,draftRevision:v.revision};
-     const w=write_(c,dest[i],row,'publishedAt',!actual[i]),ver=write_(c,[...dest[i],'versions',String(rev)],row,'publishedAt',true);
-     w.update.fields.availableAt={timestampValue:availableAt};ver.update.fields.availableAt={timestampValue:availableAt};
-     writes.push(w,ver);expected.push({i,rev});
-    }
-    if(writes.length){const receipt=commit_(c,token,writes,tx);if(!receipt.commitTime)throw Error('No receipt');committed=true}
-    for(const {i,rev} of expected){const check=get_(c,token,dest[i]);if(check?.revision!==rev||check.pdfId!==draft.pdfId)throw Error('No receipt')}
-    try{journal.intentUntil='';aclPersist_(c,owner,journal)}catch(_){}
-    return {confirmed:true,published:expected.length,preserved:ids.length-expected.length};
-   }finally{if(!committed&&tx)try{request_(base_(c)+':rollback',token,{transaction:tx},'post')}catch(_){}}
+   const check=get_(c,owner,aclPath_(c,draft.pdfId));
+   if(!check||check.publication?.draftRevision!==v.revision||check.publication?.scope!==v.scope||check.publicationVerifiedAt!==journal.publicationVerifiedAt)throw Error('No receipt');
+   return {confirmed:true,receiptOnly:true,message:'Permissões conferidas. Volte ao Portal TL1, reabra o rascunho e finalize a publicação com o recibo verificado.'};
   }finally{lock.releaseLock()}
- }catch(_){return {confirmed:false,message:'Publicação não confirmada. Confira a revisão, o PDF privado, o horário e os registros antes de repetir.'}}
+ }catch(_){return {confirmed:false,message:'Conferência não concluída na etapa: '+stage+'. Confira a configuração e o rascunho antes de repetir.'}}
 }
 function doGet(){return HtmlService.createHtmlOutput('<p>Volte ao Portal TL1.</p>')}
 function doPost(e){

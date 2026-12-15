@@ -31,7 +31,7 @@ const html=`
 <meta charset="utf-8"><script type="module">
 import {renderCourseAdmin} from './course-ui.mjs';
 const classes=['c1','c2'].map(id=>({id,term:'2026.2',role:'admin',label:id==='c1'?'Turma A':'Turma B'}));
-renderCourseAdmin(document.querySelector('main'),{profile:{uid:'fixture',admin:true,config:{courseLessonsEnabled:true},classes}});
+renderCourseAdmin(document.querySelector('main'),{profile:{uid:'fixture',admin:true,config:{courseLessonsEnabled:true,courseManualAclAllowed:true},classes}});
 </script><main></main>`;
 const server=createServer(async(req,res)=>{
  try{
@@ -39,6 +39,7 @@ const server=createServer(async(req,res)=>{
   if(path==='/'){res.setHeader('content-type','text/html');return res.end(html);}
   res.setHeader('content-type','text/javascript');
   if(path==='/course-api.mjs')return res.end(api);
+  if(path==='/live/files-bridge.mjs')return res.end('export const openPrivateFiles=()=>{throw Error("Serviço indisponível no fixture")};');
   if(!['/course-ui.mjs','/course-core.mjs'].includes(path))throw Error();
   res.end(await readFile(new URL('.'+path,src)));
  }catch{res.statusCode=404;res.end();}

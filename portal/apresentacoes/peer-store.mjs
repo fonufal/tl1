@@ -34,18 +34,25 @@ export async function preparePeers(c,a){
  return read(state(c,a));
 }
 export async function peerState(c,a){await gate(c);return read(state(c,a))}
+// Report the logical stage only: never expose paths, tokens or personal data.
+async function peerReadStage(label,operation){
+ try{return await operation()}catch(e){
+  if(e?.code==='permission-denied'){const error=Error('Acesso recusado na etapa: '+label+'. Procure o docente.');error.code='peer-read-denied';throw error}
+  throw e;
+ }
+}
 export async function ownPeers(c,a){
- const p=await gate(c),[s,activity]=await Promise.all([read(state(c,a)),read(ref(c,a))]);
+ const p=await gate(c),[s,activity]=await Promise.all([peerReadStage('fase da avaliação',()=>read(state(c,a))),peerReadStage('atividade',()=>read(ref(c,a)))]);
  if(!activity?.peerReviewCount)throw Error('Atividade sem avaliação por pares.');
  const active=s?.phase==='open'&&Date.now()<activity.peerDeadline?.toMillis();
- const claim=await read(ref(c,a,'claims',p.uid));
- const delivered=!!(claim&&await read(ref(c,a,'submissions',claim.topicId)));
+ const claim=await peerReadStage('vínculo com a entrega',()=>read(ref(c,a,'claims',p.uid)));
+ const delivered=!!(claim&&await peerReadStage('comprovante da entrega',()=>read(ref(c,a,'submissions',claim.topicId))));
  const empty={state:s,activity,delivered,active,assignment:null,items:[],progress:null};
  if(!s||!['open','closed','released'].includes(s.phase))return empty;
- const assignment=await read(ref(c,a,'peerAssignments',p.uid));
+ const assignment=await peerReadStage('distribuição individual',()=>read(ref(c,a,'peerAssignments',p.uid)));
  if(!assignment)return empty;
- const scores=Object.fromEntries((await list(col(c,a,'peerScores',p.uid,'items'))).map(x=>[x.id,x]));
- const items=await Promise.all(assignment.targets.map(async t=>({id:t,submission:active?await read(ref(c,a,'submissions',t)):null,score:scores[t]})));
+ const scores=Object.fromEntries((await peerReadStage('comprovantes de avaliação',()=>list(col(c,a,'peerScores',p.uid,'items')))).map(x=>[x.id,x]));
+ const items=await Promise.all(assignment.targets.map(async t=>({id:t,submission:active?await peerReadStage('trabalho atribuído',()=>read(ref(c,a,'submissions',t))):null,score:scores[t]})));
  if(auth.currentUser?.uid!==p.uid)throw Error('Sessão alterada.');
  return {state:s,activity,delivered,active,assignment,items,progress:peerProgress(assignment,scores)};
 }

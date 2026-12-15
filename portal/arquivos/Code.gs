@@ -167,10 +167,10 @@ function coursePickerDraft_(token,raw){
 }
 function getCoursePicker(token,raw){
  try{
-  const {c}=coursePickerDraft_(token,raw);
+  const {c,id}=coursePickerDraft_(token,raw);
   if(!/^\d{6,20}$/.test(String(c.pickerProjectNumber||''))||!/^AIza[A-Za-z0-9_-]{30,50}$/.test(c.pickerDeveloperKey||''))throw Error('Missing settings');
   verifyFolder_(c.courseFolderId,c);
-  return {projectNumber:String(c.pickerProjectNumber),developerKey:c.pickerDeveloperKey,folderId:c.courseFolderId,token:ScriptApp.getOAuthToken()};
+  return {projectNumber:String(c.pickerProjectNumber),developerKey:c.pickerDeveloperKey,fileId:id,token:ScriptApp.getOAuthToken()};
  }catch(_){return null}
 }
 function confirmCoursePicker(token,raw,id){

@@ -144,16 +144,8 @@ function aclDesired_(c,owner,row,portal){
  const base=[teacher,b.author]; // preserve legitimate author/teacher access; author reader for teacher-owned uploads is baseline.
  const desired=[];
  if(portal?.presentationsEnabled===true&&activity&&peerFileId_(sub?.link)===row.fileId&&sub.submittedBy===b.uid){
-  for(const x of currentMonitors_(c,owner,b.cls,b.act,false))desired.push(aclLease_(x.email,'monitor',aclWeek_(now)));
-  if(portal.peerDeliveryEnabled===true&&activity.published===true&&['prepared','open'].includes(state?.phase)&&Date.parse(activity.peerDeadline)>now&&(state.phase==='open'||(get_(c,owner,aclJobPath_(c,'peer|'+b.cls+'|'+b.act))?.status==='running'&&Date.parse(get_(c,owner,aclJobPath_(c,'peer|'+b.cls+'|'+b.act))?.intentUntil)>now))){
-   const ownAssignment=get_(c,owner,[...root,'peerAssignments',b.uid]);
-   if(ownAssignment?.ownTopic===b.topic&&currentMember_(c,owner,b.cls,b.author,b.uid)){
-    for(const r of row.peerReaders||[]){
-     const as=get_(c,owner,[...root,'peerAssignments',r.uid]);
-     if(as?.targets?.includes(b.topic)&&currentMember_(c,owner,b.cls,r.email,r.uid))desired.push(aclLease_(r.email,'peer',activity.peerDeadline));
-    }
-   }
-  }
+  // Peer activities never grant Drive access to evaluators or monitors; the authorized viewer serves the PDF.
+  if(!(activity.peerReviewCount>0))for(const x of currentMonitors_(c,owner,b.cls,b.act,false))desired.push(aclLease_(x.email,'monitor',aclWeek_(now)));
  }
  // A legitimate author remains a reader of their own submitted work; no peer permission is permanent.
  return {base,desired:[...new Map(desired.filter(x=>!base.includes(x.email)).map(x=>[x.email,x])).values()]};

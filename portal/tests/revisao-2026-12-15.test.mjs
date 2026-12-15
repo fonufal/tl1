@@ -1,0 +1,101 @@
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+
+function runRevisionTests(read, check, Encoder){
+ const load=(path,names,extras={})=>new Function(...Object.keys(extras),read(path).replace(/^import .*?;\s*$/gm,'').replace(/^export /gm,'')+'\nreturn {'+names.join(',')+'};')(...Object.values(extras));
+ const core=load('portal/live/core.mjs',['aggregate','paired','validateActivity','PHASES','summarizeOwn']);
+ const m=load('portal/em-questao/model.mjs',['validatePackage','validateBatch','pairedSafe','safePublicStep','normalizedActivityTitle','controllerWork'],{...core,TextEncoder:Encoder});
+ const pres=load('portal/apresentacoes/presentation-core.mjs',['activityInput']);
+ const f=load('portal/arquivos/FilesCore.gs',['exactReaders','pdfSignature','publicationTime']);
+ const name=new Function(read('portal/live/firebase.js').match(/export function resolvedMemberName[\s\S]*?\n}/)[0].replace('export ','')+';return resolvedMemberName')();
+ const ok=(n,x)=>check(n,!!x);
+ const throws=fn=>{try{fn();return false}catch{return true}};
+ ok('nome cadastrado prioritário',name('Nome cadastrado','Nome Google')==='Nome cadastrado');
+ ok('nome Google quando cadastro contém apenas e-mail',name('','Nome Google')==='Nome Google');
+ ok('fallback sem nome',name('',undefined)==='Estudante');
+ const act={name:'Aula',instructions:'Instruções',kind:'oral',mode:'individual',format:'pdf',seconds:120,ratingSeconds:30,topics:['Tópico'],date:'2026-02-28'};
+ ok('data civil válida',pres.activityInput(act).date===act.date);
+ ok('data civil impossível rejeitada',throws(()=>pres.activityInput({...act,date:'2026-02-30'})));
+ const q={id:'q1',topic:'Tópico',prompt:'Pergunta?',source:'Slide',explanation:'Explicação',options:['A','B','C','D'],correct:1};
+ const pkg={version:1,title:'Atividade',unit:'Unidade',source:'Slide',questions:[q],steps:[{questionId:'q1',type:'hypothesis'},{questionId:'q1',type:'reconsider'}]};
+ const [b,a]=m.validatePackage(pkg);
+ ok('sequência opcional válida',a.type==='reconsider');
+ ok('reconsideração órfã rejeitada',throws(()=>m.validatePackage({...pkg,steps:[pkg.steps[1]]})));
+ ok('hipótese independente preservada',m.validatePackage({...pkg,steps:[pkg.steps[0]]}).length===1);
+ ok('sem resposta no payload público',!('correct' in m.safePublicStep(b)));
+ const pair=m.pairedSafe(b,a,[{uid:'u1',choice:0},{uid:'u2',choice:1}],[{uid:'u1',choice:1},{uid:'u2',choice:0}]);
+ ok('mudança em ambas as direções',pair.n===2&&pair.toward===1&&pair.away===1&&pair.changed===2);
+ const batch={format:'tl1-em-questao-batch-v1',scope:'TODAS',defaultSeconds:60,activities:[pkg]};
+ ok('lote válido',m.validateBatch(batch)===batch);
+ ok('título duplicado normalizado rejeitado',throws(()=>m.validateBatch({...batch,activities:[pkg,{...pkg,title:' ATIVIDADE '}]})));
+ ok('expiração retomada',m.controllerWork({runId:'r',phase:'question',stepId:'s',openedAt:{toMillis:()=>1000},seconds:10},true,11000)?.action==='expiry');
+ ok('apuração retomável',m.controllerWork({runId:'r',phase:'closed',stepId:'s'},true,0)?.action==='aggregate');
+ const owner={type:'user',role:'owner',emailAddress:'owner@example.org'}, reader={type:'user',role:'reader',emailAddress:'student@example.org'};
+ ok('ACL exata',f.exactReaders([owner,reader],'owner@example.org',['student@example.org']));
+ ok('ACL pública rejeitada',!f.exactReaders([owner,reader,{type:'anyone',role:'reader'}],'owner@example.org',['student@example.org']));
+ ok('ACL com estudante extra rejeitada',!f.exactReaders([owner,reader],'owner@example.org',[]));
+ ok('ACL com estudante ausente rejeitada',!f.exactReaders([owner],'owner@example.org',['student@example.org']));
+ ok('assinatura PDF',f.pdfSignature(Array.from('%PDF-1.4\n%%EOF',c=>c.charCodeAt(0))));
+ ok('arquivo sem assinatura rejeitado',!f.pdfSignature(Array.from('arquivo sem PDF',c=>c.charCodeAt(0))));
+ ok('publicação com horário de Maceió',f.publicationTime({date:'2026-12-15',state:'ministrada',completedTime:'14:00'})==='2026-12-15T17:00:00.000Z');
+ const now=Date.parse('2026-12-15T17:00:00Z'), date='2026-12-15', cls='c1', uid='u1', email='student@example.org', term='2026.2', wid=date+'-start';
+ class Clock extends Date {static now(){return now}}
+ const config={projectId:'fixture',pilot:false,classIds:[cls],term}, who={uid,email};
+ function scenario({previous=null,active=true,position={latitude:-9.5,longitude:-35.7,accuracy:3},end=now+10000}={}){
+  const records=new Map(),writes=[];
+  const prefix='projects/fixture/databases/(default)/documents/';
+  const put=(p,v)=>records.set(prefix+p,v);
+  const typed=v=>Array.isArray(v)?{arrayValue:{values:v.map(typed)}}:typeof v==='boolean'?{booleanValue:v}:typeof v==='number'?{doubleValue:v}:{stringValue:v};
+  put('portalV2Config/current',{enabled:true,attendanceCandidate:true,attendanceAutoEnabled:true,activeTerm:term,pilotOnly:false,classIds:[cls]});
+  put('portalV2Offers/'+term+'/emailAssignments/'+email,{classId:cls,active});
+  const p='portalV2Classes/'+cls+'/';
+  put('portalV2Classes/'+cls,{term,status:'active'});
+  put(p+'eligibleEmails/'+email,{active:true,uid});
+  put(p+'members/'+uid,{email});
+  put(p+'attendanceSchedule/'+wid,{date,phase:'start',cancelled:false,opensAt:new Date(now-10000).toISOString(),closesAt:new Date(end).toISOString(),locationId:'l'});
+  put(p+'locations/l',{latitude:-9.5,longitude:-35.7,accuracy:3,radius:50});
+  if(previous)put(p+'histories/'+uid+'/attendance/'+wid,previous);
+  const reply=x=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify(x)});
+  const fetch=(url,o)=>{const body=JSON.parse(o.payload||'{}');
+   if(url.endsWith(':beginTransaction'))return reply({transaction:'fixture-tx'});
+   if(url.endsWith(':batchGet'))return reply(body.documents.map(name=>records.has(name)?{found:{name,fields:Object.fromEntries(Object.entries(records.get(name)).map(([k,v])=>[k,typed(v)]))}}:{missing:name}));
+   if(url.endsWith(':commit')){writes.push(...body.writes);return reply({commitTime:new Date(now).toISOString(),writeResults:[{},{}]})}
+   if(url.endsWith(':rollback'))return reply({});
+   throw Error('Unexpected request');
+  };
+  const code=read('portal/frequencia/service/AttendanceCore.gs')+'\n'+read('portal/frequencia/service/Code.gs');
+  const mark=new Function('Date','UrlFetchApp','ScriptApp',code+'\nreturn mark_;')(Clock,{fetch},{getOAuthToken:()=> 'fixture'});
+  let result;try{result=mark(config,who,'start',position)}catch{result='denied'}
+  return {result,writes};
+ }
+ const marked=scenario();
+ ok('QR grava presença e auditoria juntas',marked.result==='confirmed'&&marked.writes.length===2&&marked.writes.every(w=>w.currentDocument.exists===false));
+ ok('QR não persiste coordenadas',! /latitude|longitude|accuracy/.test(JSON.stringify(marked.writes)));
+ const duplicate=scenario({previous:{state:'present',date,phase:'start'}});
+ ok('QR repetido sem nova gravação',duplicate.result==='confirmed'&&duplicate.writes.length===0);
+ const absent=scenario({previous:{state:'absent',date,phase:'start'}});
+ ok('QR não sobrescreve falta administrativa',absent.result==='review'&&absent.writes.length===0);
+ ok('QR vínculo revogado bloqueado',scenario({active:false}).result==='denied');
+ ok('QR fora do perímetro não grava',scenario({position:{latitude:-9.6,longitude:-35.7,accuracy:3}}).result==='outside');
+ ok('QR precisão insuficiente não grava',scenario({position:{latitude:-9.5,longitude:-35.7,accuracy:60}}).result==='uncertain');
+ ok('QR limite final fechado',scenario({end:now}).result==='closed');
+ function notice({state='pending',quota=1,mailFails=false,finalPatchFails=false}={}){
+  let sends=0;
+  const e={id:'fixture',start:{dateTime:new Date(now).toISOString()},extendedProperties:{private:{tl1Notice:state,tl1Mode:'online'}}};
+  const fn=new Function('Calendar','MailApp','Utilities',read('portal/atendimento/Code.gs')+'\nreturn notifyOwner_;')({Events:{patch:(patch,calendar,id)=>{if(finalPatchFails&&patch.extendedProperties.private.tl1Notice==='sent')throw Error('network');return {...e,...patch}}}},{getRemainingDailyQuota:()=>quota,sendEmail:()=>{sends++;if(mailFails)throw Error('mail')}},{formatDate:()=> 'fixture'});
+  const r=fn({ownerEmail:'owner@example.org',calendarId:'fixture'},e);return {state:r.extendedProperties.private.tl1Notice,sends};
+ }
+ const sent=notice();
+ ok('aviso confirmado e persistido',sent.state==='sent'&&sent.sends===1);
+ const pending=notice({quota:0});
+ ok('quota insuficiente deixa aviso pendente',pending.state==='pending'&&pending.sends===0);
+ const uncertain=notice({mailFails:true});
+ ok('falha ambígua marcada',uncertain.state==='uncertain'&&uncertain.sends===1);
+ ok('aviso ambíguo não reenviado',notice({state:'uncertain'}).sends===0);
+ ok('aviso enviado não reenviado',notice({state:'sent'}).sends===0);
+ const half=notice({finalPatchFails:true});
+ ok('falha ao persistir confirmação não gera reenvio',half.state==='sending'&&half.sends===1&&notice({state:'sending'}).sends===0);
+}
+
+runRevisionTests(p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8'),(name,result)=>test(name,()=>assert.ok(result)),TextEncoder);

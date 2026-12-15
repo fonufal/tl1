@@ -348,18 +348,13 @@ function preparePeerAccess(token,cls,act,confirmExternal){
    const check=peerAccessPlan_(c,token,cls,act);
    if(key_(JSON.stringify({items:check.items,deadline:check.a.peerDeadline,revision:check.rosterRevision,generation:check.s.generation,prepared:check.s.preparedAt,deliveryMode:'private-viewer'}))!==signature)throw Error('Distribution changed');
    const receiptPath=[...plan.root,'peerAccessReceipts','current'];
-   const receipt=write_(c,receiptPath,{generation:plan.s.generation,rosterRevision:plan.rosterRevision,signature,kind:'open',deliveryMode:'private-viewer'},'verifiedAt');receipt.update.fields.deadline={timestampValue:plan.a.peerDeadline};commit_(c,owner,[receipt]);
-   const statePath=[...plan.root,'peerState','current'],tx=request_(base_(c)+':beginTransaction',token,{options:{readWrite:{}}},'post').transaction;
-   let committed=false;
-   try{
-    const [now,cl]=txRead_(c,token,tx,[statePath,['portalV2Classes',cls]]);
-    if(now?.phase!=='prepared'||now.preparedAt!==plan.s.preparedAt||now.generation!==plan.s.generation||(cl?.rosterRevision??0)!==plan.rosterRevision)throw Error('State changed');
-    const write={update:{name:name_(c,statePath),fields:fieldsOut_({phase:'open',accessVerified:true})},updateMask:{fieldPaths:['phase','accessVerified']},updateTransforms:[{fieldPath:'openedAt',setToServerValue:'REQUEST_TIME'}]};
-    const res=commit_(c,token,[write],tx);if(!res.commitTime)throw Error('No receipt');committed=true;
-   }finally{if(!committed)try{request_(base_(c)+':rollback',token,{transaction:tx},'post')}catch(_){}}
-   if(get_(c,token,statePath)?.phase!=='open')throw Error('No receipt');
-   try{job.status='open';aclSave_(c,owner,jobPath,job)}catch(_){}
-   return {confirmed:true,message:'Avaliações abertas. PDFs privados disponíveis somente pelo visualizador autorizado.'};
+   const receipt=write_(c,receiptPath,{generation:plan.s.generation,rosterRevision:plan.rosterRevision,signature,kind:'open',deliveryMode:'private-viewer'},'verifiedAt');
+   receipt.update.fields.deadline={timestampValue:plan.a.peerDeadline};
+   receipt.update.fields.preparedAt={timestampValue:plan.s.preparedAt};
+   if(!commit_(c,owner,[receipt]).commitTime)throw Error('No receipt');
+   // Only the signed-in professor's browser SDK may finalize the state transition.
+   return {confirmed:true,receiptOnly:true,message:'PDFs conferidos. Volte ao painel e clique em Abrir avaliações (recibo verificado).'};
+
   }finally{lock.releaseLock()}
  }catch(_){return {confirmed:false,message:'Avaliações não abertas. Confira vínculos, arquivos e permissões. A distribuição e o diário de concessões foram preservados.'}}
 }
@@ -383,19 +378,12 @@ function resetPeerAccess(token,cls,act){
    if(pending.length>4)return {confirmed:false,more:true,message:'Revogando acessos anteriores…'};
    const check=list_(c,owner,['portalV2Offers',c.term,'fileAcl']).filter(x=>x.binding?.kind==='delivery'&&x.binding.cls===cls&&x.binding.act===act);
    if(check.some(x=>Object.values(x.grants||{}).some(g=>g.kind==='peer'&&['intent','managed'].includes(g.state))))throw Error('ACL still pending');
-   const rows=list_(c,token,[...root,'peerAssignments']);
-   const receipt=write_(c,[...root,'peerAccessReceipts','current'],{kind:'reset',generation:s.generation},'verifiedAt');commit_(c,owner,[receipt]);
-   const tx=request_(base_(c)+':beginTransaction',token,{options:{readWrite:{}}},'post').transaction;let committed=false;
-   try{
-    const [actual]=txRead_(c,token,tx,[statePath]);if(actual?.phase!=='resetting'||actual.openedAt||actual.generation!==s.generation)throw Error('State changed');
-    const audit=[...root,'audit','peer-reset-'+Utilities.getUuid()];
-    const writes=[write_(c,audit,{kind:'peer-reset',author:who.uid,assignmentCount:rows.length,previous:s,assignments:rows},'at',true),
-     {update:{name:name_(c,root),fields:fieldsOut_({locked:false})},updateMask:{fieldPaths:['locked']},updateTransforms:[{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}]},
-     ...rows.map(x=>({delete:name_(c,[...root,'peerAssignments',x.id])})),{delete:name_(c,statePath)}];
-    if(!commit_(c,token,writes,tx).commitTime)throw Error('No receipt');committed=true;
-   }finally{if(!committed)try{request_(base_(c)+':rollback',token,{transaction:tx},'post')}catch(_){}}
-   job.status='cancelled';aclSave_(c,owner,jobPath,job);
-   return {confirmed:true,message:'Distribuição anterior arquivada e acessos de pares revogados. Volte ao painel e distribua novamente.'};
+   const receipt=write_(c,[...root,'peerAccessReceipts','current'],{kind:'reset',generation:s.generation},'verifiedAt');
+   receipt.update.fields.preparedAt={timestampValue:s.preparedAt};
+   receipt.update.fields.resetAt={timestampValue:s.resetAt};
+   if(!commit_(c,owner,[receipt]).commitTime)throw Error('No receipt');
+   return {confirmed:true,receiptOnly:true,message:'Limpeza conferida. Volte ao painel e clique em Finalizar recomposição (recibo verificado).'};
+
   }finally{lock.releaseLock()}
  }catch(_){return {confirmed:false,message:'Recomposição não confirmada. Nenhum trabalho ou avaliação foi apagado; retome a limpeza.'}}
 }

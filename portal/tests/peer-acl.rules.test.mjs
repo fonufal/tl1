@@ -1,7 +1,8 @@
 // No production access, destructive synthetic fixtures only.
 import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
-import {doc,setDoc,getDoc,updateDoc,serverTimestamp,Timestamp,writeBatch} from 'firebase/firestore';
+import assert from 'node:assert/strict';
+import {doc,collection,setDoc,getDoc,getDocFromServer,getDocsFromServer,updateDoc,serverTimestamp,Timestamp,writeBatch,runTransaction} from 'firebase/firestore';
 if(!process.env.FIRESTORE_EMULATOR_HOST)throw Error('Emulador obrigatório.');
 const env=await initializeTestEnvironment({projectId:'demo-tl1-portal',firestore:{rules:readFileSync(new URL('../live/firestore.candidate.rules',import.meta.url),'utf8')}});
 const mail=u=>u+'@example.test',who=u=>env.authenticatedContext(u,{email:mail(u),email_verified:true,firebase:{sign_in_provider:'google.com'}}).firestore();
@@ -36,10 +37,18 @@ try{
  await assertFails(getDoc(path(u1,'submissions','t1')));
  await assertFails(setDoc(path(admin,'peerAccessReceipts','current'),{kind:'open',generation:1}));
  await assertFails(updateDoc(path(admin,'peerState','current'),{phase:'open',accessVerified:true,openedAt:serverTimestamp()}));
- await env.withSecurityRulesDisabled(async c=>setDoc(path(c.firestore(),'peerAccessReceipts','current'),{kind:'open',generation:1,rosterRevision:0,deadline,verifiedAt:Timestamp.now()}));
+ await env.withSecurityRulesDisabled(async c=>setDoc(path(c.firestore(),'peerAccessReceipts','current'),{kind:'open',generation:1,rosterRevision:0,deadline,preparedAt:at,verifiedAt:Timestamp.now()}));
  await assertFails(updateDoc(path(admin,'peerState','current'),{phase:'open',accessVerified:true,openedAt:serverTimestamp()}));
  await env.withSecurityRulesDisabled(async c=>updateDoc(path(c.firestore(),'peerAccessReceipts','current'),{deliveryMode:'private-viewer'}));
- await assertSucceeds(updateDoc(path(admin,'peerState','current'),{phase:'open',accessVerified:true,openedAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(path(c.firestore(),'peerAccessReceipts','current'),{preparedAt:past}));
+ await assertFails(updateDoc(path(admin,'peerState','current'),{phase:'open',accessVerified:true,openedAt:serverTimestamp()}));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(path(c.firestore(),'peerAccessReceipts','current'),{preparedAt:at}));
+ const sdkSource=readFileSync(new URL('../apresentacoes/peer-store.mjs',import.meta.url),'utf8').replace(/^import .*$/gm,'').replace(/^export /gm,'');
+ const sdk=(db,uid)=>new Function('auth','db','context','doc','collection','getDocFromServer','getDocsFromServer','runTransaction','serverTimestamp','validId',sdkSource+'\nreturn {peerReceiptStatus,finalizePeerOpen,finalizePeerReset,beginPeerReset};')({currentUser:{uid}},db,async()=>({uid,admin:uid==='admin',config:{peerDeliveryEnabled:true,presentationsEnabled:true},classes:[{id:'c1',role:uid==='admin'?'admin':'student'}]}),doc,collection,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,()=>true);
+ const office=sdk(admin,'admin');
+ assert.equal((await office.peerReceiptStatus('c1','a')).open,true);
+ await assert.rejects(()=>sdk(u1,'u1').finalizePeerOpen('c1','a'));
+ await office.finalizePeerOpen('c1','a');
  await assertSucceeds(getDoc(path(u1,'submissions','t1')));
  await assertFails(getDoc(path(u1,'submissions','t4')));
  await assertFails(getDoc(path(out,'submissions','t1')));
@@ -56,5 +65,28 @@ try{
  await assertFails(getDoc(path(u1,'submissions','t2')));
  await assertFails(setDoc(score('t2'),payload()));
  await assertSucceeds(updateDoc(path(admin,'peerState','current'),{phase:'closed',closedAt:serverTimestamp()}));
+ // A second independent three-participant allocation tests recovery of a never-opened distribution.
+ await env.withSecurityRulesDisabled(async c=>{
+  const d=c.firestore(),b=writeBatch(d),p=(...parts)=>doc(d,'portalV2Classes','c1','presentationActivities','reset',...parts);
+  b.set(p(),{published:true,locked:true,kind:'delivery',mode:'individual',deadline:past,peerDeadline:deadline,peerReviewCount:2});
+  b.set(p('peerState','current'),{phase:'prepared',required:2,participants:3,generation:1,preparedAt:at});
+  for(let i=0;i<3;i++){b.set(p('peerAssignments','u'+(i+1)),{ownTopic:'t'+i,targets:['t'+((i+1)%3),'t'+((i+2)%3)],createdAt:at});b.set(p('submissions','t'+i),{destination:'external',format:'link',link:'https://example.test/t'+i,reference:'',submittedBy:'u'+(i+1),submittedAt:at})}
+  await b.commit();
+ });
+ const resetPath=(...parts)=>doc(admin,'portalV2Classes','c1','presentationActivities','reset',...parts);
+ await office.beginPeerReset('c1','reset');
+ const resetState=(await getDoc(resetPath('peerState','current'))).data();
+ await assert.rejects(()=>office.finalizePeerReset('c1','reset'));
+ await env.withSecurityRulesDisabled(async c=>setDoc(doc(c.firestore(),'portalV2Classes','c1','presentationActivities','reset','peerAccessReceipts','current'),{kind:'reset',generation:1,preparedAt:at,resetAt:past,verifiedAt:Timestamp.now()}));
+ await assert.rejects(()=>office.finalizePeerReset('c1','reset'));
+ await env.withSecurityRulesDisabled(async c=>updateDoc(doc(c.firestore(),'portalV2Classes','c1','presentationActivities','reset','peerAccessReceipts','current'),{resetAt:resetState.resetAt}));
+ assert.equal((await office.peerReceiptStatus('c1','reset')).reset,true);
+ await office.finalizePeerReset('c1','reset');
+ assert.equal((await getDoc(resetPath('peerState','current'))).exists(),false);
+ assert.equal((await getDoc(resetPath())).data().locked,false);
+ assert.equal((await getDocsFromServer(collection(admin,'portalV2Classes','c1','presentationActivities','reset','peerAssignments'))).size,0);
+ assert.equal((await getDocsFromServer(collection(admin,'portalV2Classes','c1','presentationActivities','reset','submissions'))).size,3);
+ assert.equal((await getDocsFromServer(collection(admin,'portalV2Classes','c1','presentationActivities','reset','audit'))).size,1);
+ console.log('SDK administrativo: abertura, rejeição de recibo antigo, recomposição atômica e preservação de três entregas.');
  console.log('Peer ACL fixture: opening receipt, 5 participants, cross-class denial, immutable votes, deadline, private journal.');
 }finally{await env.cleanup()}

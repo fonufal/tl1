@@ -861,11 +861,11 @@ service cloud.firestore {
     }
     function peerResetReceipt(c,a,generation) {
       let r=get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerAccessReceipts/current).data;
-      return r.kind=='reset' && r.generation==generation && r.verifiedAt is timestamp && request.time<r.verifiedAt+duration.value(10,'m');
+      return r.kind=='reset' && r.generation==generation && r.preparedAt==get(peerState(c,a)).data.preparedAt && r.resetAt==get(peerState(c,a)).data.resetAt && r.verifiedAt is timestamp && request.time<r.verifiedAt+duration.value(10,'m');
     }
     function peerOpenReceipt(c,a,generation) {
       let r=get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerAccessReceipts/current).data;
-      return portalConfigData().get('peerPrivateViewerEnabled',false)==true && r.kind=='open' && r.get('deliveryMode','')=='private-viewer' && r.generation==generation && r.deadline==get(pActivity(c,a)).data.peerDeadline
+      return portalConfigData().get('peerPrivateViewerEnabled',false)==true && r.kind=='open' && r.get('deliveryMode','')=='private-viewer' && r.generation==generation && r.preparedAt==get(peerState(c,a)).data.preparedAt && r.deadline==get(pActivity(c,a)).data.peerDeadline
         && r.rosterRevision==portalClassRecord(c).get('rosterRevision',0) && r.verifiedAt is timestamp && request.time<r.verifiedAt+duration.value(10,'m');
     }
     function pCommonDelivery(c,a) { let x=get(pActivity(c,a)).data; return peerDeliveryOn() && x.get('commonDelivery',false)==true && x.kind=='delivery' && x.mode=='individual' && request.time<x.deadline; }
@@ -1037,6 +1037,7 @@ service cloud.firestore {
         allow update: if peerDeliveryOn() && portalAdmin() && id == 'current' && (
           (resource.data.phase=='prepared' && !('openedAt' in resource.data) && request.resource.data.phase=='resetting' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','resetAt']) && request.resource.data.resetAt==request.time)
           || (resource.data.phase == 'prepared' && request.resource.data.phase == 'open'
+            && get(pActivity(c,a)).data.published==true && get(pActivity(c,a)).data.locked==true
             && request.time < get(pActivity(c,a)).data.peerDeadline
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','openedAt','accessVerified'])
             && request.resource.data.openedAt == request.time && request.resource.data.accessVerified == true

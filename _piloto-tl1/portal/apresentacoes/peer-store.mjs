@@ -122,3 +122,40 @@ export async function beginPeerReset(c,a){
   tx.update(state(c,a),{phase:'resetting',resetAt:serverTimestamp()});
  });
 }
+
+
+// The bridge certifies Drive with owner OAuth; only the professor's authenticated
+// Firebase SDK session finalizes academic state. Never use IAM to change peerState.
+const sameStamp=(a,b)=>!!b&&!!a?.isEqual?.(b);
+function receiptReady(r,s,act,rosterRevision,kind){
+ if(!r||!s||r.kind!==kind||r.generation!==s.generation||!sameStamp(r.preparedAt,s.preparedAt)||!r.verifiedAt?.toMillis||Date.now()>=r.verifiedAt.toMillis()+600000)return false;
+ if(kind==='reset')return s.phase==='resetting'&&!s.openedAt&&sameStamp(r.resetAt,s.resetAt);
+ return s.phase==='prepared'&&act?.published===true&&act.locked===true&&r.deliveryMode==='private-viewer'&&sameStamp(r.deadline,act.peerDeadline)&&r.rosterRevision===rosterRevision&&Date.now()<act.peerDeadline.toMillis();
+}
+export async function peerReceiptStatus(c,a){
+ await gate(c,true);
+ const [s,act,cl,r]=await Promise.all([read(state(c,a)),read(ref(c,a)),read(doc(db,'portalV2Classes',c)),read(ref(c,a,'peerAccessReceipts','current'))]);
+ return {open:receiptReady(r,s,act,cl?.rosterRevision??0,'open'),reset:receiptReady(r,s,act,cl?.rosterRevision??0,'reset')};
+}
+export async function finalizePeerOpen(c,a){
+ const p=await gate(c,true);
+ await runTransaction(db,async tx=>{
+  const [s,act,cl,r]=await Promise.all([tx.get(state(c,a)),tx.get(ref(c,a)),tx.get(doc(db,'portalV2Classes',c)),tx.get(ref(c,a,'peerAccessReceipts','current'))]);
+  if(auth.currentUser?.uid!==p.uid||!receiptReady(r.data(),s.data(),act.data(),cl.data()?.rosterRevision??0,'open'))throw Error('Recibo ausente, vencido ou desatualizado. Confira os arquivos novamente.');
+  tx.update(state(c,a),{phase:'open',accessVerified:true,openedAt:serverTimestamp()});
+ });
+ const saved=await read(state(c,a));if(auth.currentUser?.uid!==p.uid||saved?.phase!=='open'||!saved.openedAt)throw Error('Abertura não confirmada. Atualize o painel.');
+ return saved;
+}
+export async function finalizePeerReset(c,a){
+ const p=await gate(c,true),rows=await list(col(c,a,'peerAssignments')),audit=doc(col(c,a,'audit'));
+ await runTransaction(db,async tx=>{
+  const [s,act,r,...assignments]=await Promise.all([tx.get(state(c,a)),tx.get(ref(c,a)),tx.get(ref(c,a,'peerAccessReceipts','current')),...rows.map(x=>tx.get(ref(c,a,'peerAssignments',x.id)))]);
+  if(auth.currentUser?.uid!==p.uid||!receiptReady(r.data(),s.data(),act.data(),0,'reset')||rows.length!==s.data()?.participants||assignments.some(x=>!x.exists()))throw Error('Recibo ou distribuição desatualizados. Confira a limpeza novamente.');
+  tx.set(audit,{kind:'peer-reset',author:p.uid,assignmentCount:rows.length,previous:s.data(),assignments:assignments.map(x=>({id:x.id,...x.data()})),at:serverTimestamp()});
+  tx.update(ref(c,a),{locked:false,updatedAt:serverTimestamp()});
+  for(const x of assignments)tx.delete(x.ref);
+  tx.delete(state(c,a));
+ });
+ if(auth.currentUser?.uid!==p.uid||await read(state(c,a))||!(await read(audit)))throw Error('Recomposição não confirmada. Atualize o painel.');
+}

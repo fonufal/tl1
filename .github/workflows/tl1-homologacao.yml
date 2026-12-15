@@ -48,3 +48,4 @@ jobs:
           node portal/live/tests/voice-pilot.browser.mjs
           node --test portal/em-questao/tests/browser.test.cjs
           TL1_CHROME="$CHROMIUM_PATH" node --test portal/frequencia/qr/browser.test.cjs
+          TL1_CHROMIUM="$CHROMIUM_PATH" node portal/apresentacoes/presentation-delivery.browser.test.mjs

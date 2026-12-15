@@ -41,9 +41,21 @@ function name_(c,parts){
  if(parts.some(s=>typeof s!=='string'||!s||s.length>254||s.includes('/')||s==='.'||s==='..'))throw Error('Invalid');
  return 'projects/'+c.projectId+'/databases/(default)/documents/'+parts.join('/');
 }
-function read_(c,owner,tx,paths){
- // Firestore batchGet uses NDJSON or a JSON array, depending on gateway.
- const r=UrlFetchApp.fetch(db_(c)+':batchGet',{method:'post',headers:{Authorization:'Bearer '+owner},contentType:'application/json',payload:JSON.stringify({documents:paths,transaction:tx}),muteHttpExceptions:true,followRedirects:false});
+function authService_(c){
+ const props=PropertiesService.getScriptProperties();
+ const email=props.getProperty('TL1_ATTENDANCE_SERVICE_EMAIL'),password=props.getProperty('TL1_ATTENDANCE_SERVICE_PASSWORD');
+ if(!email||!password)throw Error('Service unavailable');
+ const r=UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(c.apiKey),{method:'post',contentType:'application/json',payload:JSON.stringify({email,password,returnSecureToken:true}),muteHttpExceptions:true,followRedirects:false});
+ if(r.getResponseCode()!==200)throw Error('Service unavailable');
+ const b=JSON.parse(r.getContentText()),token=b.idToken;
+ if(b.localId!=='tl1-attendance-service-v1'||typeof token!=='string'||token.split('.').length!==3)throw Error('Service unavailable');
+ const cl=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(token.split('.')[1])).getDataAsString());
+ if(cl.aud!==c.projectId||cl.iss!=='https://securetoken.google.com/'+c.projectId||cl.sub!==b.localId||cl.firebase?.sign_in_provider!=='password')throw Error('Service unavailable');
+ return token;
+}
+function read_(c,token,paths){
+ // The student reads only their own scope. The service token is used solely for location and paired commit.
+ const r=UrlFetchApp.fetch(db_(c)+':batchGet',{method:'post',headers:{Authorization:'Bearer '+token},contentType:'application/json',payload:JSON.stringify({documents:paths}),muteHttpExceptions:true,followRedirects:false});
  if(r.getResponseCode()!==200)throw Error('Read rejected');
  const raw=r.getContentText();let entries;
  try{const parsed=JSON.parse(raw);entries=Array.isArray(parsed)?parsed:[parsed]}catch(_){entries=raw.trim().split('\n').map(JSON.parse)}
@@ -51,36 +63,39 @@ function read_(c,owner,tx,paths){
  if(paths.some(p=>!out.has(p)))throw Error('Incomplete read');
  return paths.map(p=>out.get(p));
 }
-function mark_(c,who,phase,position){
+function mark_(c,who,studentToken,phase,position){
  if(!['start','end'].includes(phase))throw Error('Invalid');
- const owner=ScriptApp.getOAuthToken(),base=db_(c),tx=request_(base+':beginTransaction',owner,{options:{readWrite:{}}}).transaction;
- if(!tx)throw Error('Transaction unavailable');
- let committed=false;
+ const base=db_(c),configPath=name_(c,['portalV2Config','current']),assignPath=name_(c,['portalV2Offers',c.term,'emailAssignments',who.email]);
+ const [portal,assignment]=read_(c,studentToken,[configPath,assignPath]);
+ if(portal?.enabled!==true||portal.attendanceCandidate!==true||portal.attendanceAutoEnabled!==true||portal.activeTerm!==c.term||Boolean(portal.pilotOnly)!==c.pilot||!Array.isArray(portal.classIds)||!c.classIds.includes(assignment?.classId)||!portal.classIds.includes(assignment.classId)||assignment.active!==true)throw Error('Closed');
+ if(c.pilot&&(portal.classIds.length!==c.classIds.length||c.classIds.some(id=>!portal.classIds.includes(id))||!Number.isFinite(Date.parse(portal.pilotUntil))||Date.parse(portal.pilotUntil)<=Date.now()))throw Error('Closed');
+ const p=['portalV2Classes',assignment.classId],date=attendanceDate(Date.now()),wid=date+'-'+phase;
+ const resultName=name_(c,[...p,'histories',who.uid,'attendance',wid]);
+ const [cl,en,member,window,old]=read_(c,studentToken,[name_(c,p),name_(c,[...p,'eligibleEmails',who.email]),name_(c,[...p,'members',who.uid]),name_(c,[...p,'attendanceSchedule',wid]),resultName]);
+ if(cl?.term!==c.term||(cl.status??'active')!=='active'||en?.active!==true||en.uid!==who.uid||member?.email!==who.email)throw Error('Denied');
+ if(!window||window.date!==date||window.phase!==phase||window.cancelled!==false)return 'closed';
+ if(old?.state==='present'&&old.date===date&&old.phase===phase)return 'confirmed';
+ if(old)return 'review';
+ const service=authService_(c),[loc]=read_(c,service,[name_(c,[...p,'locations',window.locationId])]);
+ const state=evaluateAttendance(position,window,loc,Date.now());
+ if(state!=='compatible')return state;
+ if(!Number.isSafeInteger(window.version)||!Number.isSafeInteger(loc?.version))throw Error('Unversioned location or window');
+ if((c.pilot&&Date.parse(portal.pilotUntil)<=Date.now())||evaluateAttendance(position,window,loc,Date.now())!=='compatible')return 'closed';
+ const auditId=wid+'-1',auditName=name_(c,[...p,'attendanceAudit',who.uid,'changes',auditId]);
+ const rec={state:'present',date,phase,origin:'qr',version:1,auditId};
+ const audit={state:'present',previous:'unheld',reason:'Validação automática por janela e perímetro',windowId:wid,uid:who.uid,actor:'attendance-service',version:1,windowVersion:window.version,locationVersion:loc.version};
+ const writes=[{update:{name:resultName,fields:fieldsOut_(rec)},currentDocument:{exists:false},updateTransforms:[{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}]},{update:{name:auditName,fields:fieldsOut_(audit)},currentDocument:{exists:false},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}];
  try{
-  const configPath=name_(c,['portalV2Config','current']),assignPath=name_(c,['portalV2Offers',c.term,'emailAssignments',who.email]);
-  const [portal,assignment]=read_(c,owner,tx,[configPath,assignPath]);
-  if(portal?.enabled!==true||portal.attendanceCandidate!==true||portal.attendanceAutoEnabled!==true||portal.activeTerm!==c.term||Boolean(portal.pilotOnly)!==c.pilot||!Array.isArray(portal.classIds)||!c.classIds.includes(assignment?.classId)||!portal.classIds.includes(assignment.classId)||assignment.active!==true)throw Error('Closed');
-  if(c.pilot&&(portal.classIds.length!==c.classIds.length||c.classIds.some(id=>!portal.classIds.includes(id))||!Number.isFinite(Date.parse(portal.pilotUntil))||Date.parse(portal.pilotUntil)<=Date.now()))throw Error('Closed');
-  const id=assignment.classId,p=['portalV2Classes',id],date=attendanceDate(Date.now()),wid=date+'-'+phase;
-  const [cl,en,member,window,old]=read_(c,owner,tx,[name_(c,p),name_(c,[...p,'eligibleEmails',who.email]),name_(c,[...p,'members',who.uid]),name_(c,[...p,'attendanceSchedule',wid]),name_(c,[...p,'histories',who.uid,'attendance',wid])]);
-  if(cl?.term!==c.term||(cl.status??'active')!=='active'||en?.active!==true||en.uid!==who.uid||member?.email!==who.email)throw Error('Denied');
-  if(!window||window.date!==date||window.phase!==phase||window.cancelled!==false)return 'closed';
-  if(old?.state==='present'&&old.date===date&&old.phase===phase)return 'confirmed';
-  if(old)return 'review'; // Never overwrite administrative entries, including absences.
-  const [loc]=read_(c,owner,tx,[name_(c,[...p,'locations',window.locationId])]);
-  const state=evaluateAttendance(position,window,loc,Date.now());
-  if(state!=='compatible')return state;
-  // Recheck time at commit boundary. Transaction reads prevent concurrent roster, window,
-  // location or prior receipt changes. No client write permission is added.
-  if(c.pilot&&Date.parse(portal.pilotUntil)<=Date.now()||evaluateAttendance(position,window,loc,Date.now())!=='compatible')return 'closed';
-  const resultName=name_(c,[...p,'histories',who.uid,'attendance',wid]),auditId=wid+'-1',auditName=name_(c,[...p,'attendanceAudit',who.uid,'changes',auditId]);
-  const rec={state:'present',date,phase,origin:'qr',version:1,auditId};
-  const audit={state:'present',previous:'unheld',reason:'Validação automática por janela e perímetro',windowId:wid,uid:who.uid,actor:'attendance-service',version:1};
-  const writes=[{update:{name:resultName,fields:fieldsOut_(rec)},currentDocument:{exists:false},updateTransforms:[{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}]},{update:{name:auditName,fields:fieldsOut_(audit)},currentDocument:{exists:false},updateTransforms:[{fieldPath:'at',setToServerValue:'REQUEST_TIME'}]}];
-  const response=request_(base+':commit',owner,{transaction:tx,writes});
+  const response=request_(base+':commit',service,{writes});
   if(!response.commitTime||response.writeResults?.length!==2)throw Error('No receipt');
-  committed=true;return 'confirmed';
- }finally{if(!committed)try{request_(base+':rollback',owner,{transaction:tx})}catch(_){}}
+  return 'confirmed';
+ }catch(_){
+  // An uncertain response or concurrent attempt cannot create a second receipt.
+  const [current]=read_(c,studentToken,[resultName]);
+  if(current?.state==='present'&&current.date===date&&current.phase===phase)return 'confirmed';
+  if(current)return 'review';
+  throw Error('No receipt');
+ }
 }
 function page_(state,c){
  const labels={confirmed:'Presença registrada. Dois tempos confirmados.',closed:'A chamada não está aberta. Nenhuma presença registrada.',uncertain:'A precisão da localização é insuficiente. Tente novamente ou solicite conferência.',outside:'A localização informada não está compatível com o perímetro. Solicite conferência, se necessário.',review:'Já existe um registro nesta etapa. Consulte seu histórico ou solicite conferência.',error:'Não foi possível confirmar a presença. Consulte o histórico antes de repetir.'};
@@ -93,6 +108,6 @@ function doPost(e){
  try{c=config_();const p=e?.parameter||{},who=identify_(c,p.token);
   if(typeof p.position!=='string'||p.position.length>300)throw Error('Invalid');
   const pos=JSON.parse(p.position);if(Object.keys(pos).sort().join(',')!=='accuracy,latitude,longitude')throw Error('Invalid');
-  return page_(mark_(c,who,p.phase,pos),c);
+  return page_(mark_(c,who,p.token,p.phase,pos),c);
  }catch(_){return page_('error',c)}
 }

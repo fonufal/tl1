@@ -19,8 +19,8 @@ export function activityInput(x){
  if(new Set(topics.map(t=>t.normalize('NFKC').toLocaleLowerCase('pt-BR'))).size!==topics.length)throw Error('Remova tópicos duplicados.');
  if(x.date&&(!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!Number.isFinite(Date.parse(x.date+'T00:00:00Z'))||new Date(x.date+'T00:00:00Z').toISOString().slice(0,10)!==x.date))throw Error('Data civil inválida.');
  if(x.kind==='delivery'&&(!Number.isFinite(x.deadlineMillis)||x.deadlineMillis<=0))throw Error('Informe o prazo de entrega.');
- const peerReviewCount=x.kind==='delivery'&&x.peer===true?Number(x.peerReviewCount??3):0;
- if(peerReviewCount&&(!bounded(peerReviewCount,1,10)||x.mode!=='individual'||!Number.isFinite(x.peerDeadlineMillis)||x.peerDeadlineMillis<=x.deadlineMillis))throw Error('Avaliação de entregas: atividade individual, 1 a 10 avaliações e prazo posterior à entrega.');
+ const peerDelivery=x.kind==='delivery'&&x.peer===true,peerReviewCount=peerDelivery?Number(x.peerReviewCount??3):0;
+ if(peerDelivery&&(!bounded(peerReviewCount,1,10)||x.mode!=='individual'||!Number.isFinite(x.peerDeadlineMillis)||x.peerDeadlineMillis<=x.deadlineMillis))throw Error('Avaliação de entregas: atividade individual, 1 a 10 avaliações e prazo posterior à entrega.');
  return {peerReviewCount,peerDeadlineMillis:peerReviewCount?x.peerDeadlineMillis:null,name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
 }
 export function restrictedLink(input,format='link'){

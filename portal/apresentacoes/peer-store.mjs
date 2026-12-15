@@ -77,8 +77,10 @@ export async function releasePeers(c,a){
   const s=await tx.get(state(c,a));
   if(auth.currentUser?.uid!==p.uid||s.data()?.phase!=='closed')throw Error('Estado alterado.');
   const histories=await Promise.all(eligible.map(r=>tx.get(doc(db,'portalV2Classes',c,'histories',r.uid,'presentations',a))));
-  if(histories.some(x=>x.exists()))throw Error('Já há resultados no histórico. Preserve e confira.');
-  for(const row of eligible)tx.set(doc(db,'portalV2Classes',c,'histories',row.uid,'presentations',a),{activityId:a,title:act.name,topic:row.topic,kind:'delivery',grade:row.mean,received:row.received,expected:row.expected,given:row.given,detailsReleased:false,releasedAt:serverTimestamp()});
-  tx.update(state(c,a),{phase:'released',releasedAt:serverTimestamp(),releasedCount:eligible.length});
+  const fresh=eligible.filter((r,i)=>!histories[i].exists());
+  if(!fresh.length)throw Error('Os resultados completos já foram liberados; trate as pendências separadamente.');
+  for(const row of fresh)tx.set(doc(db,'portalV2Classes',c,'histories',row.uid,'presentations',a),{activityId:a,title:act.name,topic:row.topic,kind:'delivery',grade:row.mean,received:row.received,expected:row.expected,given:row.given,detailsReleased:false,releasedAt:serverTimestamp()});
+  const count=(s.data().releasedCount||0)+fresh.length;
+  tx.update(state(c,a),{phase:count===s.data().participants?'released':'closed',releasedAt:serverTimestamp(),releasedCount:count});
  });
 }

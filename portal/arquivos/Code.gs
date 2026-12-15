@@ -199,9 +199,86 @@ function doPost(e){
  try{const c=config_(),form=e?.parameter||{},who=identify_(c,form.token),p=portal_(c,form.token);
   if(form.action==='course'){admin_(c,form.token,who);if(p.courseVerifyEnabled!==true)throw Error('Closed')}
   else if(form.action==='delivery')deliveryContext_(c,form.token,who,p,form.classId,form.activityId,form.topicId);
+  else if(form.action==='peer'){admin_(c,form.token,who);if(p.peerDeliveryEnabled!==true)throw Error('Closed');peerAccessPlan_(c,form.token,form.classId,form.activityId)}
   else throw Error('Invalid');
   const t=HtmlService.createTemplateFromFile('Files');t.action=form.action;t.token=form.token;t.classId=form.classId||'';t.activityId=form.activityId||'';t.topicId=form.topicId||'';t.payload=form.payload||'';
-  t.portal=(c.pilot?'https://fonufal.github.io/tl1/_piloto-tl1/':'https://fonufal.github.io/tl1/')+(form.action==='course'?'portal/acesso/#admin':'portal/apresentacoes/live.html#submit/'+form.classId+'/'+form.activityId);
+  t.portal=(c.pilot?'https://fonufal.github.io/tl1/_piloto-tl1/':'https://fonufal.github.io/tl1/')+(form.action==='course'?'portal/acesso/#admin':form.action==='peer'?'portal/apresentacoes/live.html#peer-admin/'+form.classId+'/'+form.activityId:'portal/apresentacoes/live.html#submit/'+form.classId+'/'+form.activityId);
   return t.evaluate().setTitle('Arquivos | TL1').addMetaTag('viewport','width=device-width,initial-scale=1');
  }catch(_){return HtmlService.createHtmlOutput('<p>Serviço indisponível. Volte ao Portal TL1.</p>')}
+}
+
+function peerFileId_(link){
+ const m=String(link||'').match(/^https:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{1,160})\/view(?:\?[^#]*)?$/);
+ if(m)return m[1];
+ const n=String(link||'').match(/^https:\/\/docs\.google\.com\/(?:document|presentation|spreadsheets)\/d\/([A-Za-z0-9_-]{1,160})(?:\/[^?]*)?(?:\?[^#]*)?$/);
+ return n?.[1]||null;
+}
+function peerAccessPlan_(c,token,cls,act){
+ if(!c.classIds.includes(cls)||!validKey(act))throw Error('Invalid');
+ const root=['portalV2Classes',cls,'presentationActivities',act],a=get_(c,token,root),s=get_(c,token,[...root,'peerState','current']);
+ if(!a?.published||a.kind!=='delivery'||a.mode!=='individual'||a.locked!==true||s?.phase!=='prepared'||s.required!==a.peerReviewCount||Date.parse(a.deadline)>Date.now()||Date.parse(a.peerDeadline)<=Date.now())throw Error('State changed');
+ const [assignments,submissions,reservations,claims,enrollment]=[
+  list_(c,token,[...root,'peerAssignments']),list_(c,token,[...root,'submissions']),list_(c,token,[...root,'reservations']),list_(c,token,[...root,'claims']),list_(c,token,['portalV2Classes',cls,'eligibleEmails'])
+ ];
+ const roster=new Map(enrollment.filter(x=>x.active===true&&x.uid).map(x=>[x.uid,x.id.toLowerCase()]));
+ const ownerByTopic=new Map(),readers=new Map(),submissionMap=new Map(submissions.map(x=>[x.id,x]));
+ const expected=submissions.filter(x=>roster.has(x.submittedBy)&&reservations.some(r=>r.id===x.id&&r.owner===x.submittedBy&&r.status==='active')&&claims.some(r=>r.id===x.submittedBy&&r.topicId===x.id));
+ if(assignments.length!==s.participants||assignments.length!==expected.length||assignments.length<=s.required)throw Error('Participants changed');
+ for(const row of assignments){
+  const sub=submissionMap.get(row.ownTopic);
+  if(!roster.has(row.id)||!sub||sub.submittedBy!==row.id||ownerByTopic.has(row.ownTopic)||!expected.some(x=>x.id===row.ownTopic)||!Array.isArray(row.targets)||row.targets.length!==s.required||new Set(row.targets).size!==s.required||row.targets.includes(row.ownTopic))throw Error('Invalid allocation');
+  if(c.pilot&&!c.testEmails.map(x=>x.toLowerCase()).includes(roster.get(row.id)))throw Error('Pilot isolation');
+  const assignment=get_(c,token,['portalV2Offers',c.term,'emailAssignments',roster.get(row.id)]);
+  if(assignment?.active!==true||assignment.classId!==cls)throw Error('Enrollment changed');
+  ownerByTopic.set(row.ownTopic,row.id);readers.set(row.ownTopic,[]);
+ }
+ for(const row of assignments)for(const t of row.targets){if(!readers.has(t))throw Error('Invalid allocation');readers.get(t).push(roster.get(row.id))}
+ if([...readers.values()].some(x=>x.length!==s.required))throw Error('Unbalanced allocation');
+ return {root,a,s,items:[...ownerByTopic].map(([t,u])=>({topic:t,owner:roster.get(u),link:submissionMap.get(t).link,reviewers:readers.get(t)}))};
+}
+function preparePeerAccess(token,cls,act,confirmExternal){
+ try{
+  const c=config_(),who=identify_(c,token),p=portal_(c,token);admin_(c,token,who);
+  if(p.peerDeliveryEnabled!==true||p.presentationsEnabled!==true||confirmExternal!==true)throw Error('Closed');
+  const lock=LockService.getScriptLock();if(!lock.tryLock(20000))throw Error('Busy');
+  try{
+   const plan=peerAccessPlan_(c,token,cls,act),used=new Set();
+   // Preflight all links and permissions before changing anything.
+   const pending=[];
+   for(const item of plan.items){
+    const link=String(item.link||''),id=peerFileId_(link);
+    if(!/^https:\/\/[A-Za-z0-9.-]+\.[A-Za-z0-9-]+\/[^ ]*$/.test(link))throw Error('Invalid link');
+    if(!id){
+     if(/^https:\/\/(?:drive|docs)\.google\.com\//.test(link))throw Error('Use o endereço canônico do arquivo.');
+     continue; // teacher confirmed accessibility; never fetch arbitrary external URLs.
+    }
+    if(used.has(id))throw Error('Arquivo repetido');used.add(id);
+    const f=Drive.Files.get(id,{fields:'id,trashed,driveId,mimeType,capabilities(canShare),owners(emailAddress)'});
+    if(f.trashed||f.driveId||f.mimeType==='application/vnd.google-apps.folder'||f.mimeType==='application/vnd.google-apps.shortcut'||f.capabilities?.canShare!==true||f.owners?.length!==1)throw Error('Arquivo sem autorização de compartilhamento');
+    const owner=String(f.owners[0].emailAddress||'').toLowerCase(),teacher=c.ownerEmail.toLowerCase();
+    if(owner!==teacher&&owner!==item.owner)throw Error('Proprietário não autorizado');
+    if(c.pilot&&owner!==teacher)throw Error('No piloto, use somente arquivos de teste do docente.');
+    const allowed=[...new Set([item.owner,teacher,...item.reviewers])].filter(x=>x!==owner);
+    const existing=perms_(id);
+    if(existing.some(x=>x.deleted!==true&&(x.type!=='user'||!x.emailAddress||!(x.role==='owner'&&x.emailAddress.toLowerCase()===owner||x.role==='reader'&&allowed.includes(x.emailAddress.toLowerCase())||x.role==='writer'&&x.emailAddress.toLowerCase()===teacher&&owner!==teacher))))throw Error('Permissões preexistentes não autorizadas');
+    pending.push({id,owner,teacher,allowed,existing});
+   }
+   for(const f of pending){
+    for(const email of f.allowed)if(!f.existing.some(x=>x.type==='user'&&x.emailAddress?.toLowerCase()===email))Drive.Permissions.create({type:'user',role:'reader',emailAddress:email},f.id,{sendNotificationEmail:false});
+    const after=perms_(f.id).map(x=>x.type==='user'&&x.role==='writer'&&x.emailAddress?.toLowerCase()===f.teacher&&f.owner!==f.teacher?{...x,role:'reader'}:x);
+    if(!exactReaders(after,f.owner,f.allowed))throw Error('ACL não confirmada');
+   }
+   const check=peerAccessPlan_(c,token,cls,act);
+   if(JSON.stringify(check.items)!==JSON.stringify(plan.items))throw Error('Distribution changed');
+   const statePath=[...plan.root,'peerState','current'],tx=request_(base_(c)+':beginTransaction',token,{options:{readWrite:{}}},'post').transaction;
+   let committed=false;
+   try{
+    const [now]=txRead_(c,token,tx,[statePath]);if(now?.phase!=='prepared'||now.required!==plan.s.required||now.participants!==plan.s.participants)throw Error('State changed');
+    const write={update:{name:name_(c,statePath),fields:fieldsOut_({phase:'open',accessVerified:true})},updateMask:{fieldPaths:['phase','accessVerified']},updateTransforms:[{fieldPath:'openedAt',setToServerValue:'REQUEST_TIME'}]};
+    const res=commit_(c,token,[write],tx);if(!res.commitTime)throw Error('No receipt');committed=true;
+   }finally{if(!committed)try{request_(base_(c)+':rollback',token,{transaction:tx},'post')}catch(_){}}
+   if(get_(c,token,statePath)?.phase!=='open')throw Error('No receipt');
+   return {confirmed:true,message:'Avaliações abertas. Permissões do Drive verificadas; links externos confirmados pelo docente.'};
+  }finally{lock.releaseLock()}
+ }catch(_){return {confirmed:false,message:'Avaliações não abertas. Confira os arquivos, os vínculos e as permissões. Alguns acessos restritos podem ter sido concedidos; retome a mesma distribuição, sem criar outra.'}}
 }

@@ -852,7 +852,9 @@ service cloud.firestore {
     match /portalV2Classes/{c}/presentationActivities/{a} {
       allow get, list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a)
         || (portalMember(c) && resource.data.published == true));
-      allow write: if presentationsEnabled() && portalAdmin();
+      allow create,delete: if presentationsEnabled() && portalAdmin() && !exists(peerState(c,a));
+      allow update: if presentationsEnabled() && portalAdmin() &&
+        (!exists(peerState(c,a)) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['published','updatedAt']));
       match /topics/{t} {
         allow read: if presentationsEnabled() && (pStudentActivity(c, a) || portalAdmin() || pStaff(c, a));
         allow create, delete: if presentationsEnabled() && portalAdmin();
@@ -972,6 +974,7 @@ service cloud.firestore {
           && request.time < get(pActivity(c,a)).data.peerDeadline
           && request.resource.data.keys().hasOnly(['phase','required','participants','preparedAt'])
           && request.resource.data.phase == 'prepared' && request.resource.data.preparedAt == request.time
+          && getAfter(pActivity(c,a)).data.locked == true
           && request.resource.data.required == get(pActivity(c,a)).data.peerReviewCount
           && request.resource.data.required is int && request.resource.data.required >= 1 && request.resource.data.required <= 10
           && request.resource.data.participants is int && request.resource.data.participants > request.resource.data.required
@@ -979,17 +982,18 @@ service cloud.firestore {
         allow update: if peerDeliveryOn() && portalAdmin() && id == 'current' && (
           (resource.data.phase == 'prepared' && request.resource.data.phase == 'open'
             && request.time < get(pActivity(c,a)).data.peerDeadline
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','openedAt'])
-            && request.resource.data.openedAt == request.time)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','openedAt','accessVerified'])
+            && request.resource.data.openedAt == request.time && request.resource.data.accessVerified == true)
           || (resource.data.phase == 'open' && request.resource.data.phase == 'closed'
             && request.time >= get(pActivity(c,a)).data.peerDeadline
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','closedAt'])
             && request.resource.data.closedAt == request.time)
-          || (resource.data.phase == 'closed' && request.resource.data.phase == 'released'
+          || (resource.data.phase == 'closed' && request.resource.data.phase in ['closed','released']
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','releasedAt','releasedCount'])
             && request.resource.data.releasedAt == request.time
             && request.resource.data.releasedCount is int && request.resource.data.releasedCount >= 1
-            && request.resource.data.releasedCount <= resource.data.participants)
+            && request.resource.data.releasedCount <= resource.data.participants
+            && request.resource.data.releasedCount > resource.data.get('releasedCount',0))
         );
       }
       match /peerAssignments/{u} {
@@ -1002,9 +1006,7 @@ service cloud.firestore {
           && request.resource.data.targets.size() == getAfter(peerState(c,a)).data.required
           && request.resource.data.targets.toSet().size() == request.resource.data.targets.size()
           && !(request.resource.data.ownTopic in request.resource.data.targets)
-          && get(pClaim(c,a,u)).data.topicId == request.resource.data.ownTopic
-          && get(pReservation(c,a,request.resource.data.ownTopic)).data.owner == u
-          && get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/submissions/$(request.resource.data.ownTopic)).data.submittedBy == u;
+          && request.resource.data.ownTopic is string;
         allow update,delete: if false;
       }
       match /peerScores/{u}/items/{t} {

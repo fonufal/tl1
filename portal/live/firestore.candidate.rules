@@ -848,7 +848,10 @@ service cloud.firestore {
     function peerDeliveryOn() { return presentationsEnabled() && portalConfigData().get('peerDeliveryEnabled',false) == true; }
     function peerState(c,a) { return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerState/current; }
     function peerAssignment(c,a,u) { return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerAssignments/$(u); }
-    function peerCanRead(c,a,t) { return peerDeliveryOn() && portalMember(c) && get(peerState(c,a)).data.phase == 'open' && request.time < get(pActivity(c,a)).data.peerDeadline && t in get(peerAssignment(c,a,request.auth.uid)).data.targets; }
+    function peerCanRead(c,a,t) { return portalConfigData().get('peerDeliveryEnabled',false) == true && get(peerState(c,a)).data.phase == 'open' && request.time < get(pActivity(c,a)).data.peerDeadline && t in get(peerAssignment(c,a,request.auth.uid)).data.targets; }
+    function pStudentSubmission(c,a,t) {
+      return portalMember(c) && (get(pClaim(c,a,request.auth.uid)).data.topicId==t || peerCanRead(c,a,t));
+    }
     function peerResetReceipt(c,a,generation) {
       let r=get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a)/peerAccessReceipts/current).data;
       return r.kind=='reset' && r.generation==generation && r.verifiedAt is timestamp && request.time<r.verifiedAt+duration.value(10,'m');
@@ -860,23 +863,32 @@ service cloud.firestore {
     }
     function pCommonDelivery(c,a) { let x=get(pActivity(c,a)).data; return peerDeliveryOn() && x.get('commonDelivery',false)==true && x.kind=='delivery' && x.mode=='individual' && request.time<x.deadline; }
     function pScore(n) { return n is number && n >= 0 && n <= 10; }
+    // Evaluate membership once per access. Repeated expansion of the same
+    // authorization helpers can exceed Firestore's 1000-expression budget.
     function pStudentActivity(c, a) {
-      return pEligible(c, a)
-        || (portalMember(c) && exists(pClaim(c, a, request.auth.uid)));
+      return portalMember(c) && (get(pActivity(c,a)).data.published == true
+        || exists(pClaim(c,a,request.auth.uid)));
+    }
+    function pStudentTopic(c,a,t) {
+      let activity = get(pActivity(c,a)).data;
+      let claim = get(pClaim(c,a,request.auth.uid));
+      return portalMember(c) && (activity.published == true || claim != null)
+        && (activity.get('commonDelivery',false)==false
+          || (claim != null && claim.data.topicId==t));
     }
     match /portalV2Classes/{c}/presentationRoles/{u} {
       allow get: if presentationsEnabled() && (portalAdmin() || (googleUser() && u == request.auth.uid));
       allow list, write: if presentationsEnabled() && portalAdmin();
     }
     match /portalV2Classes/{c}/presentationActivities/{a} {
-      allow get, list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a)
-        || (portalMember(c) && resource.data.published == true));
+      allow get, list: if presentationsEnabled() && (portalAdmin()
+        || (portalMember(c) && resource.data.published == true) || pStaff(c, a));
       allow create,delete: if presentationsEnabled() && portalAdmin() && !exists(peerState(c,a));
       allow update: if presentationsEnabled() && portalAdmin() &&
         (!exists(peerState(c,a)) || (get(peerState(c,a)).data.phase=='resetting' && !existsAfter(peerState(c,a)) && peerResetReceipt(c,a,get(peerState(c,a)).data.generation) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['locked','updatedAt']) && request.resource.data.locked==false && request.resource.data.updatedAt==request.time) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['published','updatedAt']) || (peerDeliveryOn() && get(peerState(c,a)).data.phase in ['prepared','open','closed'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['peerDeadline','updatedAt']) && request.resource.data.peerDeadline is timestamp && request.resource.data.peerDeadline>resource.data.peerDeadline && request.resource.data.peerDeadline>request.time && request.resource.data.updatedAt==request.time));
       match /topics/{t} {
-        allow get: if presentationsEnabled() && (portalAdmin() || pStaff(c,a) || (pStudentActivity(c,a) && (get(pActivity(c,a)).data.get('commonDelivery',false)==false || pOwnTopic(c,a,t))));
-        allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c,a) || (pStudentActivity(c,a) && get(pActivity(c,a)).data.get('commonDelivery',false)==false));
+        allow get: if presentationsEnabled() && (portalAdmin() || pStudentTopic(c,a,t) || pStaff(c,a));
+        allow list: if presentationsEnabled() && (portalAdmin() || (pStudentActivity(c,a) && get(pActivity(c,a)).data.get('commonDelivery',false)==false) || pStaff(c,a));
         allow delete: if presentationsEnabled() && portalAdmin();
         allow create: if presentationsEnabled() && (portalAdmin() || (
           pEligible(c,a) && pReservationsOpen(c,a) && pCommonDelivery(c,a)
@@ -973,7 +985,7 @@ service cloud.firestore {
           && getAfter(pReservation(c, a, resource.data.topicId)).data.lastInvite == i;
       }
       match /submissions/{t} {
-        allow get: if presentationsEnabled() && (portalAdmin() || pOwnTopic(c, a, t) || peerCanRead(c,a,t) || pStaff(c, a));
+        allow get: if presentationsEnabled() && (portalAdmin() || pStudentSubmission(c,a,t) || pStaff(c,a));
         allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a));
         function pValidDeliveryReference() {
           let act = get(pActivity(c, a)).data;

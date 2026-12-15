@@ -154,3 +154,6 @@ Estão em revisão separada: cadastro sem divisão manual, TODAS por padrão, fl
 ## 15/12/2026 — atendimento e preparação de atividades
 
 Código candidato Apps Script, preview estática e entrada no piloto adicionados ao repositório. NÃO implantado ou habilitado: calendário, Meet, OAuth, notificações e regras precisam de homologação. Nenhum agendamento real, acesso de teste, PDF, turma ou QR alterado. Novo e-mail de teste será tratado exclusivamente em canal privado. Auditoria integral após preparação das lições e do atendimento.
+
+
+Banco docente de 15/12: 9 pacotes, 55 questões distintas, 57 etapas, fontes por questão; 04 derivada da seção Américas de 03.pdf, não deck independente. Arquivo ZIP privado na pasta TL1/05_Portal_e_Ferramentas, nome `TL1_EM_QUESTAO_pacotes_privados_2026-12-15.zip`, verificado no Drive com ACL somente proprietário. Inclui JSON único `TL1_EM_QUESTAO_banco_docente.json`, nove JSON v1 individuais e LEIA-ME. Importador conjunto no candidato valida todo o lote antes de escrita, grava rascunhos TODAS, IDs determinísticos por conteúdo, evita repetição e permite retomada; não publica/ativa. Validar no emulador e, após auditoria pedagógica, importar privadamente por sessão docente, conferir 9 rascunhos e não aprovar automaticamente. Nunca gravar pacote/gabarito em GitHub público. Nenhuma importação Firebase realizada nesta conversa.

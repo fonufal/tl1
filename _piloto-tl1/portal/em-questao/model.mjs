@@ -68,3 +68,13 @@ export function controllerWork(live, deadlineEnabled, now){
  }
  return null;
 }
+
+export function validateBatch(raw){
+ if(!raw||raw.format!=='tl1-em-questao-batch-v1'||raw.scope!=='TODAS'||!Number.isInteger(raw.defaultSeconds)||raw.defaultSeconds<10||raw.defaultSeconds>600||!Array.isArray(raw.activities)||raw.activities.length<1||raw.activities.length>50||new TextEncoder().encode(JSON.stringify(raw)).length>750000)throw Error('Pacote de atividades inválido.');
+ const titles=new Set();for(const p of raw.activities){validatePackage(p);const k=p.title.trim().toLocaleLowerCase('pt-BR');if(titles.has(k))throw Error('Títulos duplicados no lote.');titles.add(k)}return raw;
+}
+export function canonicalBatchValue(v){
+ if(Array.isArray(v))return '['+v.map(canonicalBatchValue).join(',')+']';
+ if(v&&typeof v==='object')return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonicalBatchValue(v[k])).join(',')+'}';
+ return JSON.stringify(v);
+}

@@ -48,6 +48,34 @@ export function totals(rows) {
   return result;
 }
 
+// Administrative roster: do not silently omit students who have never logged in.
+export function attendanceRoster(members,enrollments,assignments,classId){
+  const index=new Map(assignments.map(x=>[x.id,x])),byUid=new Map(members.map(x=>[x.id,x])),used=new Set(),out=[];
+  for(const en of enrollments.filter(x=>x.active===true)){
+    const email=en.id,assigned=index.get(email),member=byUid.get(en.uid);
+    const consistent=assigned?.active===true&&assigned.classId===classId;
+    const bound=consistent&&!!member&&member.email===email&&!used.has(member.id);
+    if(bound)used.add(member.id);
+    out.push({id:bound?member.id:null,name:en.name|| (bound?member.name:'')||email,officialId:en.registration||'',email,
+      status:bound?'Ativo':consistent&&!en.uid?'Aguardando primeiro ingresso':'Vínculo a conferir'});
+  }
+  for(const m of members)if(!used.has(m.id)){
+    const en=enrollments.find(x=>x.id===m.email&&x.uid===m.id);
+    out.push({id:m.id,name:en?.name||m.name||m.email||'Sem nome',officialId:en?.registration||m.officialId||'',email:m.email||'',status:'Histórico — conferir situação'});
+  }
+  return out.sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')||String(a.id||a.email).localeCompare(String(b.id||b.email)));
+}
+// The immutable receipt is retained, but a cancelled/unknown window must not
+// count as a held class. Unknown windows are pending manual reconciliation.
+export function effectiveHistory(history,windows){
+  const byId=new Map(windows.filter(Boolean).map(w=>[w.id,w]));
+  return history.map(row=>{
+    const id=row.id||windowId(row.date,row.phase),w=byId.get(id);
+    const state=!w||w.date!==row.date||w.phase!==row.phase?'pending':w.cancelled?'cancelled':row.state;
+    return {...row,state};
+  });
+}
+
 const csvCell = v => {
   let s=String(v??'');
   if (/^[\s\u0000-\u001f]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s)) s="'"+s;
@@ -55,8 +83,9 @@ const csvCell = v => {
 };
 
 export function matrix(records, dates) {
-  const hdr=['Estudante','Identificador acadêmico',...dates,'Faltas definidas','Tempos pendentes'];
-  const rows=records.map(({name,officialId,history})=>{
+  const includeStatus=records.some(r=>r.status!==undefined);
+  const hdr=['Estudante','Identificador acadêmico',...dates,'Faltas definidas','Tempos pendentes',...(includeStatus?['Situação do vínculo']:[])];
+  const rows=records.map(({name,officialId,history,status})=>{
     const byDate=new Map();
     for (const h of history) {
       if (!dates.includes(h.date)||!PHASES.includes(h.phase)) continue;
@@ -71,7 +100,7 @@ export function matrix(records, dates) {
       if (!v||PHASES.some(p=>!['present','absent'].includes(v.get(p)))) return '';
       return PHASES.filter(p=>v.get(p)==='absent').length*2;
     });
-    return [name,officialId,...cells,x.absent,x.pending];
+    return [name,officialId,...cells,x.absent,x.pending,...(includeStatus?[status||'Conferir']:[])];
   });
   return '\ufeff'+[hdr,...rows].map(r=>r.map(csvCell).join(';')).join('\r\n')+'\r\n';
 }

@@ -992,7 +992,7 @@ service cloud.firestore {
           && getAfter(pReservation(c, a, resource.data.topicId)).data.lastInvite == i;
       }
       match /submissions/{t} {
-        allow get: if presentationsEnabled() && (portalAdmin() || pStudentSubmission(c,a,t) || pStaff(c,a));
+        allow get: if presentationsEnabled() && (pStudentSubmission(c,a,t) || portalAdmin() || pStaff(c,a));
         allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c, a));
         function pValidDeliveryReference() {
           let act = get(pActivity(c, a)).data;
@@ -1020,7 +1020,7 @@ service cloud.firestore {
         allow write: if false;
       }
       match /peerState/{id} {
-        allow get: if peerDeliveryOn() && id == 'current' && (portalAdmin() || portalMember(c));
+        allow get: if peerDeliveryOn() && id == 'current' && (portalMember(c) || portalAdmin());
         allow list: if false;
         allow delete: if peerDeliveryOn() && portalAdmin() && id=='current' && resource.data.phase=='resetting' && !('openedAt' in resource.data) && peerResetReceipt(c,a,resource.data.generation);
         allow create: if peerDeliveryOn() && portalAdmin() && id == 'current'
@@ -1056,7 +1056,7 @@ service cloud.firestore {
         );
       }
       match /peerAssignments/{u} {
-        allow get: if peerDeliveryOn() && (portalAdmin() || (u == request.auth.uid && portalMember(c) && get(peerState(c,a)).data.phase in ['open','closed','released']));
+        allow get: if peerDeliveryOn() && ((u == request.auth.uid && portalMember(c) && get(peerState(c,a)).data.phase in ['open','closed','released']) || portalAdmin());
         allow list: if peerDeliveryOn() && portalAdmin();
         allow create: if peerDeliveryOn() && portalAdmin() && !exists(peerState(c,a))
           && getAfter(peerState(c,a)).data.phase == 'prepared'
@@ -1070,7 +1070,7 @@ service cloud.firestore {
         allow delete: if peerDeliveryOn() && portalAdmin() && get(peerState(c,a)).data.phase=='resetting' && !('openedAt' in get(peerState(c,a)).data) && !existsAfter(peerState(c,a)) && peerResetReceipt(c,a,get(peerState(c,a)).data.generation);
       }
       match /peerScores/{u}/items/{t} {
-        allow get,list: if peerDeliveryOn() && (portalAdmin() || (u == request.auth.uid && portalMember(c)));
+        allow get,list: if peerDeliveryOn() && ((u == request.auth.uid && portalMember(c)) || portalAdmin());
         allow create: if peerDeliveryOn() && u == request.auth.uid && portalMember(c)
           && get(peerState(c,a)).data.phase == 'open' && request.time < get(pActivity(c,a)).data.peerDeadline
           && t in get(peerAssignment(c,a,u)).data.targets && t != get(peerAssignment(c,a,u)).data.ownTopic

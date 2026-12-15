@@ -2,7 +2,7 @@ import {peerResultStatus} from './peer-core.mjs';
 import * as peer from './peer-store.mjs';
 import {openPrivateFiles} from '../live/files-bridge.mjs';
 import * as svc from './presentation-firebase.js';
-import {remaining,toCsv,validId,presentationClasses,presentationTargets} from './presentation-core.mjs';
+import {remaining,toCsv,validId,presentationClasses,presentationTargets,externalDeliveryLink} from './presentation-core.mjs';
 const stage=document.querySelector('#stage'),nav=document.querySelector('#nav'),logout=document.querySelector('#logout');
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const opt=(value,label,current)=>'<option value="'+esc(value)+'"'+(current===value?' selected':'')+'>'+esc(label)+'</option>';
@@ -152,6 +152,16 @@ async function submission(v,c,a){
  if(!d.claim||d.activity.kind!=='delivery')throw Error('Selecione seu tópico antes de entregar.');
  const t=d.claim.topicId,s=await svc.ownSubmission(c,a,t);if(v!==epoch)return;
  const x=d.activity;
+ if(!s&&x.peerReviewCount>0){
+  const pdf=x.format!=='link',external=x.format!=='pdf',canPdf=pdf&&ctx.config?.directPdfEnabled===true&&ctx.config?.filesServiceUrl&&ctx.config?.peerPrivateViewerEnabled===true;
+  const intro='<h2>'+esc(x.name)+'</h2><p>'+esc(x.instructions)+'</p><p>Seu trabalho ficará disponível somente aos avaliadores designados durante o prazo. As notas e comentários serão registrados aqui no portal.</p>'+actions(link(id('activity',c,a),'Voltar'));
+  const upload=pdf?'<h2>Enviar PDF</h2><p>Envie o PDF diretamente (até 10 MiB). Se estiver no Google Drive ou no Docs, exporte-o como PDF. Não compartilhe o original com os avaliadores.</p>'+actions(button('Enviar PDF ↗','peer-upload',true,!canPdf))+(!canPdf?'<p>O envio privado ainda está indisponível. Procure o docente.</p>':''):'';
+  const links=external?'<h2>Entregar por link</h2><form id="peer-link-delivery"><label class="field"><span>Link HTTPS do vídeo ou arquivo externo</span><input name="link" type="url" required maxlength="2048"></label><label class="check"><input type="checkbox" name="restricted" required> Confirmei que o material pode ser aberto durante a avaliação sem solicitar identificação dos avaliadores.</label><p>O portal não controla permissões ou registros de acesso de serviços externos. Para arquivos Google, utilize o envio privado de PDF quando permitido nesta atividade.</p><button class="primary" type="submit">Registrar entrega ↗</button></form>':'';
+  set(heading('ENTREGA',x.name)+grid(intro,upload+links+notice));
+  bind('peer-upload',async()=>{await openPrivateFiles('delivery',{classId:c,activityId:a,topicId:t})});
+  form('peer-link-delivery',async f=>{const url=externalDeliveryLink(String(f.get('link')));if(/^https:\/\/(?:drive|docs)\.google\.com\//.test(url))throw Error('Envie o PDF pelo portal; não use link direto do Google Drive ou Docs.');const saved=await svc.submit(c,a,t,{destination:'external',format:'link',link:url,confirmRestricted:f.has('restricted')});if(!saved)throw Error('Sem confirmação da entrega.');render()});
+  return;
+ }
  set(heading('ENTREGA',x.name)+grid('<h2>'+esc(d.topics.find(y=>y.id===t)?.label)+'</h2><p>'+esc(x.instructions)+'</p>'+actions(link(id('activity',c,a),'Voltar')),s?'<div class="notice"><h2>Registro de entrega confirmado</h2><p>O portal registrou a referência; o arquivo permanece no '+(s.destination==='sigaa'?'SIGAA':s.destination==='external'?'serviço de origem':'Drive')+'.</p><p>'+esc(s.reference||'Acesso aos avaliadores conforme as permissões do arquivo.')+'</p></div>':'<form id="delivery"><label class="field"><span>Formato</span><select name="format">'+(x.format!=='link'?opt('pdf','PDF'): '')+(x.format!=='pdf'?opt('link','Link'): '')+'</select></label><label class="field"><span>Destino</span><select name="destination" id="destination">'+opt('drive','Arquivo ou link restrito no Drive')+(x.format!=='pdf'?opt('external','Link de vídeo ou arquivo'):'')+(x.peerReviewCount>0?'':opt('sigaa','Entrega já realizada no SIGAA'))+'</select></label><div id="drive-fields"><p>Para PDF, prefira o envio direto. Para arquivos e vídeos, cole o link correspondente. O material deve ficar acessível aos avaliadores durante o prazo de avaliação.</p><p><a class="secondary" href="https://drive.google.com/drive/my-drive" target="_blank" rel="noopener noreferrer">Abrir Drive em outra aba ↗</a></p><label class="field"><span>Link restrito do arquivo</span><input type="url" name="link" placeholder="https://…" required></label><label class="check"><input type="checkbox" name="restricted" required> O material pode ser acessado pelos avaliadores autorizados. Para arquivos privados, use permissões restritas; vídeos externos podem ser não listados.</label><p>Não publique arquivos privados. Vídeos não listados podem ser acessados por quem obtiver o link. A conferência de acesso precede a distribuição.</p></div><div hidden id="reference"><p><a class="secondary" href="https://sigaa.sig.ufal.br/" target="_blank" rel="noopener noreferrer">Abrir SIGAA em outra aba ↗</a></p><label class="field"><span>Referência da entrega já realizada no SIGAA</span><input name="reference" maxlength="240" disabled></label></div><button class="primary" type="submit">Registrar entrega ↗</button>'+notice+'</form>'));
  if(!s&&x.format!=='link'&&ctx.config?.directPdfEnabled===true&&ctx.config?.filesServiceUrl){
   const direct=document.createElement('button');direct.type='button';direct.className='primary';direct.textContent='Enviar PDF diretamente ↗';
@@ -273,7 +283,7 @@ async function resultView(v,c){
 async function mine(v){
  const data=await Promise.all(classes().filter(x=>historyAccess(x.id)).map(async c=>[c,await svc.history(c.id)]));
  if(v!==epoch)return;
- set(heading('MINHAS APRESENTAÇÕES')+index(data.flatMap(([c,rows])=>rows.map(r=>'<div><div><strong>'+esc(r.title)+'</strong><small>'+esc(classLabel(c.id))+' · '+esc(r.topic)+'</small><p>'+(r.kind==='oral'?(r.mean===null?'Sem média de pares':esc(r.mean)+' / 10')+' · '+r.received+' / '+r.expected+' avaliações':esc(r.grade)+' / 10')+'</p>'+(r.note?'<p>'+esc(r.note)+'</p>':'')+(Array.isArray(r.peerReviews)?'<p>Avaliações recebidas: '+r.peerReviews.map(x=>esc(x.grade)).join(' · ')+'</p>'+r.peerReviews.filter(x=>x.note).map(x=>'<p>'+esc(x.note)+'</p>').join(''):'')+'</div></div>')))+'<p>A média dos pares não equivale necessariamente à nota oficial no SIGAA.</p>'+actions(link('landing','Voltar')));
+ set(heading('MINHAS APRESENTAÇÕES')+index(data.flatMap(([c,rows])=>rows.map(r=>'<div><div><strong>'+esc(r.title)+'</strong><small>'+esc(classLabel(c.id))+' · '+esc(r.topic)+'</small><p>'+(r.kind==='oral'?(r.mean===null?'Sem média de pares':esc(r.mean)+' / 10')+' · '+r.received+' / '+r.expected+' avaliações':esc(r.grade)+' / 10')+'</p>'+(r.note?'<p>'+esc(r.note)+'</p>':'')+(Array.isArray(r.peerReviews)?'<p>Avaliações recebidas: '+r.peerReviews.map(x=>esc(x.grade)).join(' · ')+'</p>'+r.peerReviews.filter(x=>x.note).map(x=>'<p>'+esc(x.note)+'</p>').join(''):'')+'</div></div>')))+'<p>A média dos pares não equivale necessariamente à nota oficial no SIGAA. A identidade dos avaliadores não é exibida no resultado.</p>'+actions(link('landing','Voltar')));
 }
 window.addEventListener('hashchange',()=>{render();window.scrollTo(0,0);});
 logout.addEventListener('click',()=>svc.logout().catch(e=>blocked(fail(e))));
@@ -293,8 +303,27 @@ svc.watchAuth(async user=>{
 async function peerStudent(v,c,a){
  const x=await peer.ownPeers(c,a);if(v!==epoch)return;
  if(!x.assignment){set(heading('AVALIAÇÃO DOS TRABALHOS')+'<p>' + (!x.delivered?'Apenas estudantes que entregaram o trabalho recebem avaliações.':x.state?.phase==='prepared'||!x.state?'A distribuição será liberada após o prazo de entrega e a conferência dos materiais.':'Não há avaliações atribuídas a esta conta.')+'</p>'+actions(link(id('activity',c,a),'Voltar')));return;}
- set(heading('AVALIAÇÃO DOS TRABALHOS',x.activity.name)+'<h2>Orientações e critérios</h2><p>'+esc(x.activity.instructions)+'</p><p class="meta">'+x.progress.given+' / '+x.progress.required+' avaliações concluídas</p><p>'+(x.delivered&&x.progress.complete?'Atividade cumprida. Consulte seu histórico após a liberação dos resultados.':'A atividade só estará cumprida após a entrega e todas as avaliações obrigatórias.')+'</p>'+index(x.items.map((r,i)=>'<div><div><strong>Trabalho '+(i+1)+'</strong>'+(r.submission?.link?'<p><a href="'+esc(r.submission.link)+'" target="_blank" rel="noopener noreferrer">Abrir trabalho ↗</a></p>':'')+(r.score?'<p>Avaliação registrada: '+esc(r.score.grade)+' / 10</p>':x.active&&r.submission?.link?'<form id="peer-score-'+i+'"><label>Nota de 0 a 10 <input name="grade" type="number" min="0" max="10" step=".1" required></label><label class="field"><span>Comentário (opcional)</span><textarea name="note" maxlength="1500"></textarea></label><button type="submit" class="primary">Registrar avaliação ↗</button></form>':'<p>Avaliação não realizada.</p>')+'</div></div>'))+actions(link(id('activity',c,a),'Voltar'))+notice);
- x.items.forEach((r,i)=>form('peer-score-'+i,async f=>{if(!confirm('Confirmar esta nota? A avaliação não poderá ser alterada pelo estudante.'))return;await peer.scorePeer(c,a,r.id,Number(f.get('grade')),String(f.get('note')));render()}));
+ const material=r=>{
+  if(!x.active||!r.submission)return null;
+  if(r.submission.destination==='drive'&&r.submission.format==='pdf'&&ctx.config?.peerPrivateViewerEnabled===true)return {type:'pdf'};
+  if(r.submission.destination!=='external')return null;
+  try{const url=externalDeliveryLink(r.submission.link);if(/^https:\/\/(?:drive|docs)\.google\.com\//.test(url))return null;return {type:'external',url}}catch(_){return null}
+ };
+ const receipt=r=>{
+  const when=r.score.submittedAt?.toDate?.();
+  const date=when&&!Number.isNaN(when.getTime())?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Maceio'}).format(when):'Horário não disponível';
+  return '<div class="notice" role="status"><strong>Avaliação registrada — '+esc(r.score.grade)+' / 10</strong><p>Registro confirmado no servidor · '+esc(date)+'</p>'+(r.score.note?'<p>Seu comentário: '+esc(r.score.note)+'</p>':'<p>Sem comentário.</p>')+'</div>';
+ };
+ const rows=x.items.map((r,i)=>{
+  const m=material(r),open=m?.type==='pdf'?actions(button('Abrir PDF privado ↗','peer-pdf-'+i)):m?.type==='external'?'<p><a href="'+esc(m.url)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Abrir material externo ↗</a></p><p>O serviço externo possui sua própria política de identificação e acesso.</p>':'';
+  const entry=r.score?receipt(r):x.active&&m?'<form id="peer-score-'+i+'"><label>Nota de 0 a 10 <input name="grade" type="number" min="0" max="10" step=".1" required></label><label class="field"><span>Comentário (opcional)</span><textarea name="note" maxlength="1500"></textarea></label><p>Não inclua seu nome ou outros dados que revelem sua identidade.</p><button type="submit" class="primary">Registrar avaliação ↗</button></form>':x.active?'<p>Material indisponível. Procure o docente antes de avaliar.</p>':'<p>Avaliação não realizada; período encerrado.</p>';
+  return '<div><div><strong>Trabalho '+(i+1)+'</strong>'+open+entry+'</div></div>';
+ });
+ set(heading('AVALIAÇÃO DOS TRABALHOS',x.activity.name)+'<h2>Orientações e critérios</h2><p>'+esc(x.activity.instructions)+'</p><p class="meta">'+x.progress.given+' / '+x.progress.required+' avaliações concluídas</p><p>'+(x.delivered&&x.progress.complete?'Atividade cumprida. Consulte seu histórico após a liberação dos resultados.':'A atividade só estará cumprida após a entrega e todas as avaliações obrigatórias.')+'</p>'+index(rows)+actions(link(id('activity',c,a),'Voltar'))+notice);
+ x.items.forEach((r,i)=>{
+  if(material(r)?.type==='pdf')bind('peer-pdf-'+i,()=>openPrivateFiles('peer-view',{classId:c,activityId:a,topicId:r.id}));
+  form('peer-score-'+i,async f=>{if(!confirm('Confirmar esta nota? A avaliação não poderá ser alterada pelo estudante.'))return;await peer.scorePeer(c,a,r.id,Number(f.get('grade')),String(f.get('note')));render()});
+ });
 }
 async function peerAdmin(v,c,a){
  const [x,act]=await Promise.all([peer.peerOffice(c,a),svc.activities(c,{ids:[a]})]);if(v!==epoch)return;

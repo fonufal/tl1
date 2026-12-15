@@ -59,7 +59,7 @@ export async function scorePeer(c,a,t,grade,note=''){
   if(old.exists()){if(old.data().grade===grade&&old.data().note===note.trim())return;throw Error('Avaliação já registrada.');}
   tx.set(target,{grade,note:note.trim(),submittedAt:serverTimestamp()});
  });
- const confirmed=await read(target);if(!confirmed||confirmed.grade!==grade)throw Error('Avaliação não confirmada.');
+ const confirmed=await read(target);if(auth.currentUser?.uid!==p.uid||!confirmed||confirmed.grade!==grade||confirmed.note!==note.trim()||!confirmed.submittedAt?.toDate?.())throw Error('Avaliação não confirmada. Confira o histórico antes de repetir.');
  return confirmed;
 }
 export async function peerOffice(c,a){

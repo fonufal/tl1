@@ -19,7 +19,7 @@ if(pickPdf)pickPdf.addEventListener('click',()=>{
   google.script.run.withFailureHandler(()=>pickerMessage('Seleção indisponível.')).withSuccessHandler(c=>{
    if(!c){pickerMessage('Seleção indisponível para este rascunho.');return}
    try{
-    const view=new google.picker.DocsView(google.picker.ViewId.PDFS).setMimeTypes('application/pdf').setParent(c.folderId).setIncludeFolders(false).setSelectFolderEnabled(false).setOwnedByMe(true);
+    const view=new google.picker.DocsView(google.picker.ViewId.PDFS).setMimeTypes('application/pdf').setFileIds(c.fileId).setIncludeFolders(false).setSelectFolderEnabled(false).setOwnedByMe(true);
     const picker=new google.picker.PickerBuilder().addView(view).setOrigin(google.script.host.origin).setAppId(c.projectNumber).setDeveloperKey(c.developerKey).setOAuthToken(c.token).setCallback(data=>{
      if(data.action===google.picker.Action.CANCEL){pickerMessage('Seleção cancelada.');return}
      if(data.action!==google.picker.Action.PICKED)return;

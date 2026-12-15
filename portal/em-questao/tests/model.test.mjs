@@ -24,7 +24,7 @@ test('Agregação não publica UID, desconsidera duplicata e usa denominadores c
 });
 test('Pareamento exige conteúdo idêntico e os mesmos respondentes; não pontua hipótese',()=>{
  const [a,b]=validatePackage(p),before=[{uid:'a',choice:1},{uid:'b',choice:1}],after=[{uid:'a',choice:0},{uid:'c',choice:0}];
- assert.deepEqual(pairedSafe(a,b,before,after),{n:1,changed:1,unchanged:0});
+ assert.deepEqual(pairedSafe(a,b,before,after),{n:1,initial:0,final:1,toward:1,away:0,unchanged:0,other:0,changed:1,hypothesisComparison:true});
  assert.equal(pairedSafe(a,{...b,prompt:'Outro enunciado'},before,after),null);
  assert.equal(aggregateSafe(a,before,['a','b']).aggregate.confidence,null);
 });

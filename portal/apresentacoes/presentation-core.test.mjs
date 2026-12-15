@@ -9,7 +9,9 @@ test('defaults and bounds preserve oral delivery model',()=>{
  assert.throws(()=>activityInput({...base,topics:['Língua','língua']}));
  assert.throws(()=>activityInput({...base,seconds:18000}));
  assert.throws(()=>activityInput({...base,kind:'delivery'}));
- assert.equal(activityInput({...base,kind:'delivery',deadlineMillis:1700000000}).deadlineMillis,1700000000);
+ assert.equal(activityInput({...base,kind:'delivery',peer:false,deadlineMillis:1700000000}).deadlineMillis,1700000000);
+ assert.throws(()=>activityInput({...base,kind:'delivery',deadlineMillis:1700000000}));
+ assert.equal(activityInput({...base,kind:'delivery',deadlineMillis:1700000000,peerDeadlineMillis:1800000000}).peerReviewCount,3);
 });
 test('delivery links are HTTPS, recognized institutional services only',()=>{
  assert.equal(restrictedLink(' https://drive.google.com/file/d/abc_123/view '),'https://drive.google.com/file/d/abc_123/view');

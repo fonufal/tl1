@@ -1227,7 +1227,7 @@ service cloud.firestore {
         && d.readings == draft.readings && d.pdfId == draft.pdfId
         && (d.state != 'ministrada' || draft.completedTime != '')
         && d.downloadVerified == (d.pdfId != '')
-        && (d.pdfId=='' || portalConfigData().get('courseVerifyEnabled',false)==false || courseAclVerified(classId,d))
+        && (d.pdfId=='' || (portalConfigData().get('courseVerifyEnabled',false)==true ? courseAclVerified(classId,d) : portalConfigData().get('courseManualAclAllowed',false)==true))
         && d.availableAt is timestamp
         && d.availableAt == courseLocalEnd(d.date, d.state == 'ministrada' ? draft.completedTime : '00:00')
         && d.availableAt <= request.time

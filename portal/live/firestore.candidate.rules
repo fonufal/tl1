@@ -855,7 +855,7 @@ service cloud.firestore {
         || (portalMember(c) && resource.data.published == true));
       allow create,delete: if presentationsEnabled() && portalAdmin() && !exists(peerState(c,a));
       allow update: if presentationsEnabled() && portalAdmin() &&
-        (!exists(peerState(c,a)) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['published','updatedAt']));
+        (!exists(peerState(c,a)) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['published','updatedAt']) || (peerDeliveryOn() && get(peerState(c,a)).data.phase in ['prepared','open','closed'] && get(peerState(c,a)).data.get('releasedCount',0)==0 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['peerDeadline','updatedAt']) && request.resource.data.peerDeadline is timestamp && request.resource.data.peerDeadline>resource.data.peerDeadline && request.resource.data.peerDeadline>request.time && request.resource.data.updatedAt==request.time));
       match /topics/{t} {
         allow get: if presentationsEnabled() && (portalAdmin() || pStaff(c,a) || (pStudentActivity(c,a) && (get(pActivity(c,a)).data.get('commonDelivery',false)==false || pOwnTopic(c,a,t))));
         allow list: if presentationsEnabled() && (portalAdmin() || pStaff(c,a) || (pStudentActivity(c,a) && get(pActivity(c,a)).data.get('commonDelivery',false)==false));
@@ -998,6 +998,7 @@ service cloud.firestore {
             && request.time >= get(pActivity(c,a)).data.peerDeadline
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','closedAt'])
             && request.resource.data.closedAt == request.time)
+          || (resource.data.phase == 'closed' && resource.data.get('releasedCount',0)==0 && request.resource.data.phase=='prepared' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','reopenedAt']) && request.resource.data.reopenedAt==request.time && getAfter(pActivity(c,a)).data.peerDeadline>get(pActivity(c,a)).data.peerDeadline && getAfter(pActivity(c,a)).data.peerDeadline>request.time)
           || (resource.data.phase == 'closed' && request.resource.data.phase in ['closed','released']
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phase','releasedAt','releasedCount'])
             && request.resource.data.releasedAt == request.time

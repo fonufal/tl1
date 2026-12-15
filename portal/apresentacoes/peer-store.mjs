@@ -79,8 +79,21 @@ export async function releasePeers(c,a){
   const histories=await Promise.all(eligible.map(r=>tx.get(doc(db,'portalV2Classes',c,'histories',r.uid,'presentations',a))));
   const fresh=eligible.filter((r,i)=>!histories[i].exists());
   if(!fresh.length)throw Error('Os resultados completos já foram liberados; trate as pendências separadamente.');
-  for(const row of fresh)tx.set(doc(db,'portalV2Classes',c,'histories',row.uid,'presentations',a),{activityId:a,title:act.name,topic:row.topic,kind:'delivery',grade:row.mean,received:row.received,expected:row.expected,given:row.given,detailsReleased:false,releasedAt:serverTimestamp()});
+  for(const row of fresh)tx.set(doc(db,'portalV2Classes',c,'histories',row.uid,'presentations',a),{activityId:a,title:act.name,topic:row.topic,kind:'delivery',grade:row.mean,peerReviews:row.reviews,received:row.received,expected:row.expected,given:row.given,detailsReleased:false,releasedAt:serverTimestamp()});
   const count=(s.data().releasedCount||0)+fresh.length;
   tx.update(state(c,a),{phase:count===s.data().participants?'released':'closed',releasedAt:serverTimestamp(),releasedCount:count});
+ });
+}
+
+export async function extendPeerDeadline(c,a,date){
+ const p=await gate(c,true);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T00:00:00Z'))||new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date)throw Error('Data inválida.');
+ const end=Date.parse(date+'T23:59:59.999-03:00')+1;
+ const {Timestamp}=await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js');
+ await runTransaction(db,async tx=>{
+  const [s,act]=await Promise.all([tx.get(state(c,a)),tx.get(ref(c,a))]);
+  if(auth.currentUser?.uid!==p.uid||!['prepared','open','closed'].includes(s.data()?.phase)||s.data()?.releasedCount>0||end<=Date.now()||end<=act.data()?.peerDeadline?.toMillis())throw Error('Escolha prazo posterior, antes de liberar resultados.');
+  tx.update(ref(c,a),{peerDeadline:Timestamp.fromMillis(end),updatedAt:serverTimestamp()});
+  if(s.data().phase==='closed')tx.update(state(c,a),{phase:'prepared',reopenedAt:serverTimestamp()});
  });
 }

@@ -15,9 +15,9 @@ export function peerProgress(assignment,scores){
 }
 export function peerResults(assignments,scoresByReviewer,k){
  const received=new Map(assignments.map(a=>[a.ownTopic,[]]));
- for(const a of assignments)for(const t of a.targets){const s=scoresByReviewer[a.uid]?.[t];if(validGrade(s?.grade)&&received.has(t))received.get(t).push(s.grade)}
+ for(const a of assignments)for(const t of a.targets){const s=scoresByReviewer[a.uid]?.[t];if(validGrade(s?.grade)&&received.has(t))received.get(t).push({grade:s.grade,note:typeof s.note==='string'?s.note:''})}
  return assignments.map(a=>{
-  const grades=received.get(a.ownTopic),progress=peerProgress(a,scoresByReviewer[a.uid]||{});
-  return {uid:a.uid,topicId:a.ownTopic,...progress,received:grades.length,expected:k,grades,mean:grades.length===k?Math.round(grades.reduce((x,y)=>x+y,0)/k*100)/100:null};
+  const reviews=received.get(a.ownTopic).slice().sort((a,b)=>a.grade-b.grade||a.note.localeCompare(b.note)),grades=reviews.map(x=>x.grade),progress=peerProgress(a,scoresByReviewer[a.uid]||{});
+  return {uid:a.uid,topicId:a.ownTopic,...progress,received:grades.length,expected:k,grades,reviews,mean:grades.length===k?Math.round(grades.reduce((x,y)=>x+y,0)/k*100)/100:null};
  });
 }

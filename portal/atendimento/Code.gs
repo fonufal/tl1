@@ -1,12 +1,24 @@
 /* Deploy as the institutional Calendar owner. Do not run as anonymous caller.
    All externally callable operations authenticate the same Firebase ID token.
    Private Script Properties: TL1_BOOKING_CONFIG, never store them in GitHub. */
+// Private, explicit allowlist: two legacy test students or three authorized students.
+function pilotStudents_(c){
+ const email=x=>typeof x==='string'?x.trim().toLowerCase():'';
+ const valid=x=>x.length<=254&&/^[^@/\s]+@[^@/\s]+\.[^@/\s]+$/.test(x);
+ const owner=email(c.ownerEmail),students=Array.isArray(c.testEmails)?c.testEmails.map(email):[];
+ if(!valid(owner)||students.length<2||students.length>3||new Set(students).size!==students.length||students.some(x=>!valid(x)||x===owner))throw Error('Piloto sem isolamento.');
+ if(!/^piloto-\d{8}$/.test(c.term)||!Array.isArray(c.classIds)||c.classIds.length!==2||new Set(c.classIds).size!==2||c.classIds.some(x=>typeof x!=='string'||!x.startsWith(c.term+'-')||!/^piloto-[a-z0-9-]+$/.test(x)))throw Error('Piloto sem isolamento.');
+ c.ownerEmail=owner;c.testEmails=students;
+}
 function cfg_(){
  const raw=PropertiesService.getScriptProperties().getProperty('TL1_BOOKING_CONFIG');
  if(!raw)throw Error('Agendamento indisponível.');
  const c=JSON.parse(raw);
  if(c.enabled!==true||!c.projectId||!c.firebaseApiKey||!c.calendarId||!Array.isArray(c.conflictCalendarIds)||!c.conflictCalendarIds.length||!c.term||!c.ownerEmail||!c.room||typeof c.pilot!=='boolean'||!/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(c.meetUrl||''))throw Error('Agendamento indisponível.');
- if(c.pilot&&(!/^piloto-[a-z0-9-]+$/.test(c.term)||c.calendarId==='primary'||!c.primaryCalendarId||c.calendarId===c.primaryCalendarId||!Array.isArray(c.testEmails)||c.testEmails.length!==2||new Set(c.testEmails.map(x=>String(x).trim().toLowerCase())).size!==2))throw Error('Piloto sem isolamento.');
+ if(c.pilot){
+  if(c.calendarId==='primary'||!c.primaryCalendarId||c.calendarId===c.primaryCalendarId)throw Error('Piloto sem isolamento.');
+  pilotStudents_(c);
+ }
  if(!c.pilot&&!/^\d{4}\.[12]$/.test(c.term))throw Error('Oferta inválida.');
  bookingSlots(c,Date.now());return c;
 }
@@ -39,9 +51,9 @@ function identify_(c,token){
  if(!u||u.disabled===true||u.emailVerified!==true||u.localId!==claims.sub||!email||email!==String(claims.email).toLowerCase()||(u.validSince&&Number(u.validSince)>Number(claims.auth_time)))throw Error('Sessão não autorizada.');
  const portal=readDoc_(c,token,['portalV2Config','current']);
  if(portal.enabled!==true||portal.bookingEnabled!==true||portal.activeTerm!==c.term||Boolean(portal.pilotOnly)!==c.pilot||!Array.isArray(portal.classIds))throw Error('Agendamento fechado.');
- if(c.pilot&&(!c.testEmails.map(x=>x.toLowerCase()).includes(email)||Date.parse(portal.pilotUntil)<=Date.now()||!Number.isFinite(Date.parse(portal.pilotUntil))))throw Error('Piloto encerrado.');
+ if(c.pilot&&(c.classIds.some(id=>!portal.classIds.includes(id))||!c.testEmails.map(x=>x.toLowerCase()).includes(email)||Date.parse(portal.pilotUntil)<=Date.now()||!Number.isFinite(Date.parse(portal.pilotUntil))))throw Error('Piloto encerrado.');
  const a=readDoc_(c,token,['portalV2Offers',c.term,'emailAssignments',email]);
- if(a.active!==true||!portal.classIds.includes(a.classId))throw Error('Sem turma ativa.');
+ if(a.active!==true||!portal.classIds.includes(a.classId)||c.pilot&&!c.classIds.includes(a.classId))throw Error('Sem turma ativa.');
  const prefix=['portalV2Classes',a.classId],en=readDoc_(c,token,[...prefix,'eligibleEmails',email]),mem=readDoc_(c,token,[...prefix,'members',u.localId]),cl=readDoc_(c,token,prefix);
  if(en.active!==true||en.uid!==u.localId||mem.email!==email||cl.term!==c.term||(cl.status??'active')!=='active')throw Error('Sem vínculo autorizado.');
  return {uid:u.localId,email,owner:hash_(c.term+'\n'+u.localId)};

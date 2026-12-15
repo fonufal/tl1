@@ -3,7 +3,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null && request.auth.token.get('tl1_file_service',false) != true;
     }
 
     function googleUser() {
@@ -1274,5 +1274,83 @@ service cloud.firestore {
       }
     }
 
+    // Include inside match /databases/{database}/documents of the effective Rules.
+    // Service binding is not writable through the client SDK. Revocation is immediate:
+    // set active=false in the binding before revoking the Firebase refresh token.
+    function aclService() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'custom'
+        && request.auth.token.get('tl1_file_service',false) == true
+        && get(/databases/$(database)/documents/portalV2FileService/private).data.active == true
+        && get(/databases/$(database)/documents/portalV2FileService/private).data.uid == request.auth.uid;
+    }
+    function aclServiceTerm(term) {
+      return aclService() && get(/databases/$(database)/documents/portalV2FileService/private).data.term == term;
+    }
+    function aclServiceClass(c) {
+      return aclService() && c in get(/databases/$(database)/documents/portalV2FileService/private).data.classIds;
+    }
+    function aclFileRow(term,id) {
+      let d=request.resource.data;
+      let b=d.binding;
+      return d.keys().hasOnly(['fileId','term','binding','grants','createdAt','updatedAt',
+        'publicationVerifiedAt','publication','intentUntil','lastStatus','peerReaders'])
+        && d.fileId==id && d.term==term && d.createdAt is string && d.updatedAt==request.time
+        && d.grants is map
+        && ((b.kind=='delivery' && b.keys().hasOnly(['kind','cls','act','topic','uid','author'])
+             && aclServiceClass(b.cls) && b.act is string && b.topic is string && b.uid is string && b.author is string)
+           || (b.kind=='slides' && b.keys().hasOnly(['kind','lessonId','classes'])
+             && b.lessonId is string && b.classes is list && b.classes.size()>0
+             && b.classes.hasOnly(get(/databases/$(database)/documents/portalV2FileService/private).data.classIds)));
+    }
+    match /portalV2Config/current { allow get: if aclService(); }
+    match /portalV2Offers/{term}/fileAcl/{id} {
+      allow get,list: if aclServiceTerm(term);
+      allow create: if aclServiceTerm(term) && aclFileRow(term,id);
+      allow update: if aclServiceTerm(term) && aclFileRow(term,id)
+        && request.resource.data.binding==resource.data.binding
+        && request.resource.data.createdAt==resource.data.createdAt;
+    }
+    match /portalV2Offers/{term}/fileAclJobs/{id} {
+      allow get: if aclServiceTerm(term);
+      allow create,update: if aclServiceTerm(term) && id.matches('^[0-9a-f]{64}$')
+        && request.resource.data.keys().hasOnly(['cls','act','signature','cursor','verifiedCursor','status','intentUntil','updatedAt'])
+        && aclServiceClass(request.resource.data.cls) && request.resource.data.act is string
+        && request.resource.data.updatedAt==request.time;
+    }
+    match /portalV2Offers/{term}/emailAssignments/{email} {
+      allow get,list: if aclServiceTerm(term);
+    }
+    match /portalV2Classes/{c} {
+      allow get: if aclServiceClass(c);
+      match /eligibleEmails/{email} { allow get,list: if aclServiceClass(c); }
+      match /members/{uid} { allow get: if aclServiceClass(c); }
+      match /roles/{uid} { allow list: if aclServiceClass(c); }
+      match /presentationRoles/{uid} { allow list: if aclServiceClass(c); }
+      match /courseLessons/{lesson} { allow get: if aclServiceClass(c); }
+      match /presentationActivities/{act} {
+        allow get: if aclServiceClass(c);
+        match /submissions/{topic} { allow get: if aclServiceClass(c); }
+        match /peerState/current { allow get: if aclServiceClass(c); }
+        match /peerAccessReceipts/current {
+          allow get: if aclServiceClass(c);
+          allow create,update: if aclServiceClass(c) && aclPeerReceipt(c,act);
+        }
+      }
+    }
+    function aclPeerReceipt(c,act) {
+      let d=request.resource.data;
+      let s=get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(act)/peerState/current).data;
+      let a=get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(act)).data;
+      let cl=get(/databases/$(database)/documents/portalV2Classes/$(c)).data;
+      return d.verifiedAt==request.time && d.generation==s.generation && d.preparedAt==s.preparedAt
+        && ((s.phase=='resetting' && d.kind=='reset' && d.resetAt==s.resetAt
+            && d.keys().hasOnly(['kind','generation','preparedAt','resetAt','verifiedAt']))
+          || (s.phase=='prepared' && d.kind=='open' && d.deliveryMode=='private-viewer'
+            && d.rosterRevision==cl.get('rosterRevision',0) && d.deadline==a.peerDeadline
+            && d.signature.matches('^[0-9a-f]{64}$')
+            && d.keys().hasOnly(['kind','generation','preparedAt','verifiedAt','rosterRevision','deadline','deliveryMode','signature'])));
+    }
+    
   }
 }

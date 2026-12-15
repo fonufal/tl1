@@ -113,6 +113,7 @@ function aclPortalActive_(c,owner){
 function aclCourseReaders_(c,owner,classes,strict=true){
  const result=new Set(),index=new Map(list_(c,owner,['portalV2Offers',c.term,'emailAssignments']).map(x=>[x.id,x]));
  for(const cls of classes){
+  if(!c.classIds.includes(cls)){if(strict)throw Error('Turma fora da configuração vigente.');continue;}
   const cl=get_(c,owner,['portalV2Classes',cls]);if(cl?.term!==c.term||(cl.status??'active')!=='active')continue;
   for(const en of list_(c,owner,['portalV2Classes',cls,'eligibleEmails']))if(en.active===true){
    const email=aclEmail_(en.id);

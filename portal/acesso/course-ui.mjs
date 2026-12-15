@@ -75,6 +75,7 @@ function adminModules(host,profile){
  const confirm=labelCheck(below,'Confirmo a publicação desta revisão para as turmas marcadas.');
  const publish=button('Publicar nas turmas marcadas');publish.className='primary';below.append(publish);below.hidden=true;
  const verifyPublish=button('Verificar PDF no Drive e publicar ↗');verifyPublish.className='primary';verifyPublish.hidden=profile.config?.courseVerifyEnabled!==true;below.append(verifyPublish);
+ const aclPolicy=make('p','A publicação do PDF está bloqueada até a verificação de permissões do Drive ser habilitada.');aclPolicy.hidden=true;below.append(aclPolicy);
  verifyPublish.onclick=async()=>{if(busy||!stored||below.hidden||!confirm.checked){say('Confirme a publicação do rascunho salvo.');return}
   busyState(true);try{const targetIds=[...targets.querySelectorAll('input:checked')].map(x=>x.value);await openPrivateFiles('course',{payload:JSON.stringify({term:stored.term,scope:stored.scope,lessonId:stored.lessonId,revision:stored.revision,targetIds})})}
   catch(e){say(e.message||'Serviço indisponível.');busyState(false)}};
@@ -90,7 +91,10 @@ function adminModules(host,profile){
  }
  function setDraft(d){
   stored=d?.revision?d:null;below.hidden=!stored;acl.checked=confirm.checked=false;
-  const auto=!!stored?.pdfId&&profile.config?.courseVerifyEnabled===true;verifyPublish.hidden=!auto;publish.hidden=auto;acl.parentElement.hidden=auto;
+  const hasPdf=!!stored?.pdfId,auto=hasPdf&&profile.config?.courseVerifyEnabled===true;
+  const manual=hasPdf&&!auto&&profile.config?.courseManualAclAllowed===true;
+  verifyPublish.hidden=!auto;publish.hidden=hasPdf&&!manual;acl.parentElement.hidden=!manual;
+  aclPolicy.hidden=!hasPdf||auto||manual;
   if(!d){id.value=date.value=time.value=unit.value=title.value=description.value=reading.value=pdf.value=original.value='';state.value='prevista'}
   else{
    scope.value=d.scope;id.value=d.lessonId;date.value=d.date;time.value=d.completedTime;
@@ -169,7 +173,7 @@ function adminModules(host,profile){
  };
  publish.onclick=async()=>{
   if(busy||!stored||below.hidden||!confirm.checked){say('Confirme a publicação do rascunho salvo.');return}
-  if(stored.pdfId&&profile.config?.courseVerifyEnabled===true){say('Use a verificação automática do PDF.');return}
+  if(stored.pdfId&&(profile.config?.courseVerifyEnabled===true||profile.config?.courseManualAclAllowed!==true)){say('Use o fluxo autorizado de verificação das permissões.');return}
   busyState(true);
   try{
    const targetIds=[...targets.querySelectorAll('input:checked')].map(x=>x.value);

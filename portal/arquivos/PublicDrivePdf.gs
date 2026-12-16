@@ -44,7 +44,7 @@ function drivePdfVerify_(raw,key,io,expected=null,withBytes=false){
  const first=meta();
  if(expected&&first.hash&&first.hash!==expected.sha256)throw Error('ARQUIVO_ALTERADO');
  const all=withBytes||!first.hash;
- if(all&&first.size>max)throw Error('PDF_EXCEDE_LIMITE_DE_CONFERENCIA');
+ if(first.size>max)throw Error('PDF_EXCEDE_LIMITE_DE_CONFERENCIA');
  const r=request('alt=media&supportsAllDrives=true',all?{}:{Range:'bytes=0-4'});
  const b=r.bytes();
  if(!b||b.length<5||[37,80,68,70,45].some((v,i)=>(b[i]&255)!==v))throw Error('PDF_INVALIDO');

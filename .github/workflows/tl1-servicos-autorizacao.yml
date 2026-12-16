@@ -36,5 +36,5 @@ jobs:
           node --test portal/frequencia/qr-auth.test.mjs
       - name: Testar Rules e autenticação isolada
         run: >
-          npx --no-install firebase emulators:exec --project demo-tl1-portal --config portal/live/firebase.emulator.json --only auth,firestore
+          npx --no-install firebase emulators:exec --project demo-tl1-portal --config portal/live/firebase.services.emulator.json --only auth,firestore
           'node --test --test-concurrency=1 portal/frequencia/qr-rules.test.mjs portal/frequencia/firestore.test.mjs && node portal/tests/file-service.rules.test.mjs && node --test portal/tests/services-auth-emulator.test.mjs'

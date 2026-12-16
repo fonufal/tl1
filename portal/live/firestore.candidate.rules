@@ -1061,7 +1061,13 @@ service cloud.firestore {
       }
       match /peerAccessReceipts/{id} {
         allow get,list: if portalAdmin();
-        allow create,update: if id=='current' && publicDriveOpenReceipt(c,a);
+        allow create,update: if id=='current' && (publicDriveOpenReceipt(c,a) || (
+          publicDriveService(c) && peerDeliveryOn() && get(peerState(c,a)).data.phase=='resetting'
+          && !('openedAt' in get(peerState(c,a)).data)
+          && request.resource.data.keys().hasOnly(['kind','generation','preparedAt','resetAt','verifiedAt'])
+          && request.resource.data.kind=='reset' && request.resource.data.generation==get(peerState(c,a)).data.generation
+          && request.resource.data.preparedAt==get(peerState(c,a)).data.preparedAt
+          && request.resource.data.resetAt==get(peerState(c,a)).data.resetAt && request.resource.data.verifiedAt==request.time));
         allow delete: if false;
       }
       match /peerState/{id} {

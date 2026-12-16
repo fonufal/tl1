@@ -21,13 +21,20 @@ function drivePdfVerify_(raw,key,io,expected=null,withBytes=false){
  if(typeof key!=='string'||!key.trim())throw Error('SERVICO_INDISPONIVEL');
  const f=drivePdfLink_(raw);
  if(expected&&(expected.fileId!==f.id||expected.link!==f.link||!/^[0-9a-f]{64}$/.test(expected.sha256||'')))throw Error('RECIBO_INVALIDO');
- const base='https://www.googleapis.com/drive/v3/files/'+f.id+'?key='+encodeURIComponent(key);
- const headers=f.resourceKey?{'X-Goog-Drive-Resource-Keys':f.id+'/'+f.resourceKey}:{};
+ const base='https://www.googleapis.com/drive/v3/files/'+f.id+'?';
+ const headers={'X-Goog-Api-Key':key.trim(),...(f.resourceKey?{'X-Goog-Drive-Resource-Keys':f.id+'/'+f.resourceKey}:{})};
  const max=10*1024*1024;
  function request(query,extra={}){
   let r;
-  try{r=io.fetch(base+'&'+query,{...headers,...extra});}catch(_){throw Error('SERVICO_INDISPONIVEL')}
-  if([401,403,404].includes(r.status))throw Error('ACESSO_NAO_CONFIRMADO');
+  try{r=io.fetch(base+query,{...headers,...extra});}catch(_){throw Error('SERVICO_INDISPONIVEL')}
+  if(r.status===404)throw Error('ACESSO_NAO_CONFIRMADO');
+  if(r.status===403){
+   let e;try{e=JSON.parse(r.text()).error}catch(_){}
+   // Google also returns 403 for quota, restriction and service errors.
+   // Only a known file ACL reason is an access error; opaque 403 is unconfirmed.
+   if(e?.errors?.some(x=>['insufficientFilePermissions','appNotAuthorizedToFile','domainPolicy','downloadRestrictedForRevision','cannotDownloadFile'].includes(x.reason)))throw Error('ACESSO_NAO_CONFIRMADO');
+   throw Error('SERVICO_INDISPONIVEL');
+  }
   if(![200,206].includes(r.status))throw Error('SERVICO_INDISPONIVEL');
   return r;
  }
@@ -50,7 +57,7 @@ function drivePdfVerify_(raw,key,io,expected=null,withBytes=false){
  if(!b||b.length<5||[37,80,68,70,45].some((v,i)=>(b[i]&255)!==v))throw Error('PDF_INVALIDO');
  let hash=first.hash,source='drive-sha256';
  if(r.status===200){
-  if(b.length!==first.size||b.length>max&&all)throw Error('INTEGRIDADE_NAO_CONFIRMADA');
+  if(b.length!==first.size||b.length>max)throw Error('INTEGRIDADE_NAO_CONFIRMADA');
   const computed=io.sha256(b);
   if(!/^[0-9a-f]{64}$/.test(computed)||hash&&computed!==hash)throw Error('ARQUIVO_ALTERADO');
   if(!hash){hash=computed;source='download-sha256'}

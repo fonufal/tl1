@@ -8,6 +8,7 @@ const d=(db,p)=>doc(db,p),root='portalV2Classes/c1/presentationActivities/a',ser
 const custom={tl1_public_drive_service:true,firebase:{sign_in_provider:'custom'}};
 const auth=u=>({email:u+'@example.test',email_verified:true,firebase:{sign_in_provider:'google.com'}});
 const service=env.authenticatedContext(serviceUid,custom).firestore(),student=env.authenticatedContext('u1',auth('u1')).firestore(),peer=env.authenticatedContext('u2',auth('u2')).firestore(),fake=env.authenticatedContext('other',custom).firestore();
+const teacher=env.authenticatedContext('prof',auth('prof')).firestore();
 const seed=fn=>env.withSecurityRulesDisabled(c=>fn(c.firestore()));
 const future=()=>Timestamp.fromMillis(Date.now()+3600000),past=()=>Timestamp.fromMillis(Date.now()-3600000);
 const fileId='1234567890abcdef',link='https://drive.google.com/file/d/'+fileId+'/view?resourcekey=0-key';
@@ -27,7 +28,7 @@ try{
   [root+'/reservations/t1']:{status:'active',owner:'u1'},
   [root+'/reservations/t2']:{status:'active',owner:'u2'},
   [root+'/peerAssignments/u2']:{targets:['t1'],ownTopic:'t2'},
-  'classes/legacy':{},['admins/'+serviceUid]:{active:true},
+  'classes/legacy':{},['admins/'+serviceUid]:{active:true},'admins/prof':{active:true},
   ...Object.fromEntries(['u1','u2'].flatMap(u=>[
    ['portalV2Classes/c1/members/'+u,{email:u+'@example.test'}],
    ['portalV2Classes/c1/eligibleEmails/'+u+'@example.test',{active:true,uid:u}],
@@ -44,6 +45,8 @@ try{
  await assertFails(setDoc(d(service,path.replace('/c1/','/c2/')),submission));
  await assertSucceeds(setDoc(d(service,path),submission));
  await assertSucceeds(getDoc(d(student,path)));
+ await assertFails(getDoc(d(peer,path)));
+ await assertFails(getDoc(d(service,path)));
  await assertFails(updateDoc(d(service,path),{sha256:'b'.repeat(64)}));
  await assertFails(deleteDoc(d(service,path)));
  await assertFails(getDoc(d(service,'classes/legacy')));
@@ -54,14 +57,19 @@ try{
  await assertFails(setDoc(d(service,receipt),{...r,generation:2}));
  await assertSucceeds(setDoc(d(service,receipt),r));
  await assertFails(updateDoc(d(service,state),{phase:'open'}));
- await seed(db=>updateDoc(d(db,state),{phase:'open',accessVerified:true}));
+ await assertSucceeds(updateDoc(d(teacher,state),{phase:'open',accessVerified:true,openedAt:serverTimestamp()}));
+ await assertSucceeds(getDoc(d(peer,path)));
  const mark={grade:7,note:'Teste',submittedAt:serverTimestamp()};
  await assertFails(setDoc(d(peer,score),mark));
  await assertFails(setDoc(d(service,root+'/peerScores/u1/items/t1'),mark));
  await assertSucceeds(setDoc(d(service,score),mark));
  await assertSucceeds(getDoc(d(peer,score)));
  await assertFails(updateDoc(d(service,score),{grade:8}));
+ await assertFails(deleteDoc(d(service,score)));
+ await seed(db=>updateDoc(d(db,root+'/peerAssignments/u2'),{targets:['legacy']}));
+ await seed(db=>setDoc(d(db,root+'/submissions/legacy'),{destination:'external',submittedBy:'u1',link:'https://example.test/video'}));
+ await assertSucceeds(setDoc(d(peer,root+'/peerScores/u2/items/legacy'),mark));
  await seed(db=>updateDoc(d(db,grant),{active:false}));
  await assertFails(setDoc(d(service,receipt),r));
- console.log('24 verificações do fluxo de entrega pública concluídas');
+ console.log('30 verificações da entrega pública e do fluxo legado concluídas');
 }finally{await env.cleanup()}

@@ -16,7 +16,7 @@ function publicDriveGate_(c,token,cls,act,topic){
  if(p.publicDrivePdfEnabled!==true||p.presentationsEnabled!==true||!validKey(cls)||!validKey(act)||!validKey(topic))throw Error('SERVICO_INDISPONIVEL');
  student_(c,token,who,p,cls);
  const root=['portalV2Classes',cls,'presentationActivities',act],activity=get_(c,token,root),claim=get_(c,token,[...root,'claims',who.uid]),res=get_(c,token,[...root,'reservations',topic]);
- if(!activity?.published||activity.kind!=='delivery'||!['pdf','both'].includes(activity.format)||claim?.topicId!==topic||res?.status!=='active')throw Error('ACESSO_NAO_CONFIRMADO');
+ if(!activity?.published||activity.kind!=='delivery'||!['pdf','both'].includes(activity.format)||!Number.isFinite(Date.parse(activity.deadline))||claim?.topicId!==topic||res?.status!=='active')throw Error('ACESSO_NAO_CONFIRMADO');
  return {who,root,activity};
 }
 function publicDriveMessage_(e){
@@ -43,7 +43,7 @@ function registerPublicDrive(token,cls,act,topic,link,previewHash){
   const old=get_(c,token,path);
   const canonical=drivePdfLink_(link).link;
   if(old){
-   if(old.destination==='drive-public'&&old.submittedBy===d.who.uid&&old.link===canonical&&old.sha256===previewHash)return {confirmed:true,sha256:old.sha256};
+   if(old.destination==='drive-public'&&old.submittedBy===d.who.uid&&old.link===canonical&&old.sha256===previewHash)return {confirmed:true,sha256:old.sha256,submittedAt:old.submittedAt};
    throw Error('ENTREGA_EXISTENTE');
   }
   if(Date.parse(d.activity.deadline)<=Date.now())throw Error('PRAZO_ENCERRADO');
@@ -55,18 +55,18 @@ function registerPublicDrive(token,cls,act,topic,link,previewHash){
   try{commit_(c,service,[write_(c,path,data,'submittedAt',true)])}catch(_){}
   const saved=get_(c,token,path);
   if(saved?.destination!=='drive-public'||saved.submittedBy!==d.who.uid||saved.sha256!==r.sha256||saved.link!==r.link||!saved.submittedAt)throw Error('SERVICO_INDISPONIVEL');
-  return {confirmed:true,sha256:saved.sha256};
+  return {confirmed:true,sha256:saved.sha256,submittedAt:saved.submittedAt};
  }catch(e){return publicDriveMessage_(e)}
 }
 function publicPeerContext_(c,token,cls,act,topic,adminView=false){
  const who=identify_(c,token),p=portal_(c,token);
- if(!p.presentationsEnabled||!validKey(cls)||!validKey(act)||!validKey(topic)||!c.classIds.includes(cls))throw Error('ACESSO_NAO_CONFIRMADO');
+ if(p.publicDrivePdfEnabled!==true||p.presentationsEnabled!==true||!validKey(cls)||!validKey(act)||!validKey(topic)||!c.classIds.includes(cls))throw Error('ACESSO_NAO_CONFIRMADO');
  const root=['portalV2Classes',cls,'presentationActivities',act];
  if(!adminView){
   if(p.peerDeliveryEnabled!==true||p.peerPrivateViewerEnabled!==true)throw Error('ACESSO_NAO_CONFIRMADO');
   student_(c,token,who,p,cls);
   const a=get_(c,token,root),s=get_(c,token,[...root,'peerState','current']),assignment=get_(c,token,[...root,'peerAssignments',who.uid]);
-  if(!a?.published||s?.phase!=='open'||s.accessVerified!==true||Date.parse(a.peerDeadline)<=Date.now()||!assignment?.targets?.includes(topic)||assignment.ownTopic===topic)throw Error('ACESSO_NAO_CONFIRMADO');
+  if(!a?.published||a.kind!=='delivery'||a.mode!=='individual'||!a.peerReviewCount||s?.phase!=='open'||s.accessVerified!==true||!Number.isFinite(Date.parse(a.peerDeadline))||Date.parse(a.peerDeadline)<=Date.now()||!Array.isArray(assignment?.targets)||!assignment.targets.includes(topic)||assignment.ownTopic===topic)throw Error('ACESSO_NAO_CONFIRMADO');
  }
  // For admin/monitor the existing Firestore read Rules enforce scoped authority.
  const sub=get_(c,token,[...root,'submissions',topic]);
@@ -94,14 +94,14 @@ function scorePublicPeer(token,cls,act,topic,grade,note){
   if(typeof grade!=='number'||!Number.isFinite(grade)||grade<0||grade>10||typeof note!=='string'||note.length>1500)throw Error('INVALID');
   const c=config_(),d=publicPeerContext_(c,token,cls,act,topic),path=[...d.root,'peerScores',d.who.uid,'items',topic],clean=note.trim();
   const old=get_(c,token,path);
-  if(old){if(old.grade===grade&&old.note===clean)return {confirmed:true,message:'Avaliação já registrada.'};throw Error('INVALID')}
+  if(old){if(old.grade===grade&&old.note===clean)return {confirmed:true,message:'Avaliação já registrada.',grade:old.grade,note:old.note,submittedAt:old.submittedAt};throw Error('INVALID')}
   publicDriveReceipt_(d.sub.link,d.sub,true);
   const current=publicPeerContext_(c,token,cls,act,topic),service=publicDriveToken_(c);
   if(current.who.uid!==d.who.uid||current.sub.sha256!==d.sub.sha256)throw Error('ARQUIVO_ALTERADO');
   try{commit_(c,service,[write_(c,path,{grade,note:clean},'submittedAt',true)])}catch(_){}
   const saved=get_(c,token,path);
   if(saved?.grade!==grade||saved?.note!==clean||!saved.submittedAt)throw Error('SERVICO_INDISPONIVEL');
-  return {confirmed:true,message:'Avaliação registrada no servidor.'};
+  return {confirmed:true,message:'Avaliação registrada no servidor.',grade:saved.grade,note:saved.note,submittedAt:saved.submittedAt};
  }catch(e){return publicDriveMessage_(e)}
 }
 function preparePublicPeerAccess_(c,token,cls,act,plan){

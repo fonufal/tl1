@@ -153,7 +153,8 @@ async function submission(v,c,a){
  const t=d.claim.topicId,s=await svc.ownSubmission(c,a,t);if(v!==epoch)return;
  const x=d.activity;
  if(s?.destination==='drive-public'){
-  set(heading('ENTREGA',x.name)+grid('<h2>'+esc(x.name)+'</h2><p>'+esc(x.instructions)+'</p>'+actions(link(id('activity',c,a),'Voltar')),'<div class="notice"><h2>Entrega registrada</h2><p>O PDF permanece no seu Google Drive. Mantenha o acesso e o conteúdo até o fim da avaliação.</p><p>SHA-256: <span style="overflow-wrap:anywhere">'+esc(s.sha256)+'</span></p></div>'));return;
+  const recorded=s.submittedAt?.toDate?.(), when=recorded&&!Number.isNaN(+recorded)?recorded.toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'';
+  set(heading('ENTREGA',x.name)+grid('<h2>'+esc(x.name)+'</h2><p>'+esc(x.instructions)+'</p>'+actions(link(id('activity',c,a),'Voltar')),'<div class="notice"><h2>Entrega registrada</h2><p>O PDF permanece no seu Google Drive. Mantenha o acesso e o conteúdo até o fim da avaliação.</p>'+(when?'<p>Registro no servidor: '+esc(when)+' (Maceió)</p>':'')+'<p>SHA-256: <span style="overflow-wrap:anywhere">'+esc(s.sha256)+'</span></p></div>'));return;
  }
  if(!s&&ctx.config?.publicDrivePdfEnabled===true&&x.format!=='link'){
   const links=x.format==='both'?'<h2>Entregar vídeo por link</h2><form id="public-other-link"><label class="field"><span>Link HTTPS</span><input name="link" type="url" required maxlength="2048"></label><label class="check"><input type="checkbox" name="restricted" required> Confirmei o acesso durante a avaliação.</label><p>Para PDF, use exclusivamente o Google Drive.</p><button type="submit" class="primary">Registrar link ↗</button></form>':'';

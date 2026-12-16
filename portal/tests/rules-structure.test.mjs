@@ -10,7 +10,10 @@ test('um ruleset, sem cauda nem funções duplicadas',()=>{
  assert.equal(rules.match(/^    match \/portalV2Classes\/\{classId\}\/courseLessons\/\{lessonId\} \{/gm).length,1);
 });
 test('recibos privados e bloqueio de publicação estão presentes',()=>{
- assert.match(rules,/match \/peerAccessReceipts\/\{id\}[\s\S]*?allow write: if false;/);
+ const peer=rules.split('match /peerAccessReceipts/{id} {')[1]?.split('match /peerState/{id}')[0];
+ assert.match(peer,/allow get,list: if portalAdmin\(\);/);
+ assert.match(peer,/allow create,update: if id=='current' && \(publicDriveOpenReceipt\(c,a\) \|\| \(\s*publicDriveService\(c\)/);
+ assert.match(peer,/allow delete: if false;/);
  assert.match(rules,/peerOpenReceipt\(c,a,resource\.data\.generation\)/);
  assert.match(rules,/courseAclVerified\(classId,d\)/);
  assert.match(rules,/match \/portalV2Offers\/\{term\}\/fileAcl\/\{id\}[\s\S]*?allow write: if false;/);

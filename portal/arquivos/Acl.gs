@@ -1,8 +1,32 @@
 // Private ACL worker. Every externally callable entry authenticates Firebase first.
-// Service OAuth is used ONLY for authorization reads and the two private journal collections.
+// Only a dedicated Firebase Auth principal. Never use a Workspace/IAM token.
 function aclToken_(c,cleanupOnly=false){
  if(!cleanupOnly&&c.aclWorkerEnabled!==true)throw Error('Gestão de permissões não homologada.');
- return ScriptApp.getOAuthToken();
+ const lock=LockService.getScriptLock(); if(!lock.tryLock(5000))throw Error('Autenticação do diário ocupada.');
+ try{
+ const props=PropertiesService.getScriptProperties(),key='TL1_ACL_FIREBASE_REFRESH_TOKEN';
+ const refresh=props.getProperty(key),uid='tl1-private-files-service-v1';
+ if(!refresh||c.aclWorkerUid!==uid)throw Error('Identidade do diário não configurada.');
+ const cache=CacheService.getScriptCache(),ck='tl1AclFirebase:'+key_([c.projectId,uid,refresh].join('|'));
+ let token=cache.get(ck),nextRefresh=null;
+ if(!token){
+  const response=UrlFetchApp.fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(c.apiKey),{method:'post',payload:{grant_type:'refresh_token',refresh_token:refresh},muteHttpExceptions:true,followRedirects:false});
+  if(response.getResponseCode()!==200)throw Error('Autenticação do diário indisponível.');
+  const d=JSON.parse(response.getContentText());
+  if(d.user_id!==uid||typeof d.id_token!=='string')throw Error('Identidade inválida.');
+  token=d.id_token;nextRefresh=d.refresh_token;
+ }
+ const claims=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(token.split('.')[1])).getDataAsString());
+ if(claims.sub!==uid||claims.aud!==c.projectId||claims.iss!=='https://securetoken.google.com/'+c.projectId||claims.firebase?.sign_in_provider!=='password'||claims.tl1_machine!==true||claims.email!=='tl1-private-files-service-v1@example.invalid'||!(claims.exp>Date.now()/1000+60))throw Error('Identidade inválida.');
+ const rotated=nextRefresh&&nextRefresh!==refresh;
+ if(rotated){
+  if(typeof nextRefresh!=='string'||!/^\S{12,8192}$/.test(nextRefresh)||props.getProperty(key)!==refresh)throw Error('Rotação inválida.');
+  props.setProperty(key,nextRefresh);
+ }
+ const cacheKey=rotated?'tl1AclFirebase:'+key_([c.projectId,uid,nextRefresh].join('|')):ck;
+ cache.put(cacheKey,token,Math.min(300,Math.floor(claims.exp-Date.now()/1000-60)));
+ return token;
+ }finally{lock.releaseLock()}
 }
 function aclPath_(c,id){if(!/^[A-Za-z0-9_-]{1,160}$/.test(id))throw Error('Invalid file');return ['portalV2Offers',c.term,'fileAcl',id]}
 function aclJobPath_(c,id){return ['portalV2Offers',c.term,'fileAclJobs',key_(id)]}

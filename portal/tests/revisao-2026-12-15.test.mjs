@@ -53,8 +53,8 @@ function runRevisionTests(read, check, Encoder){
   put('portalV2Classes/'+cls,{term,status:'active'});
   put(p+'eligibleEmails/'+email,{active:true,uid});
   put(p+'members/'+uid,{email});
-  put(p+'attendanceSchedule/'+wid,{date,phase:'start',cancelled:false,opensAt:new Date(now-10000).toISOString(),closesAt:new Date(end).toISOString(),locationId:'l'});
-  put(p+'locations/l',{latitude:-9.5,longitude:-35.7,accuracy:3,radius:50});
+  put(p+'attendanceSchedule/'+wid,{date,phase:'start',cancelled:false,opensAt:new Date(now-10000).toISOString(),closesAt:new Date(end).toISOString(),locationId:'l',version:1});
+  put(p+'locations/l',{latitude:-9.5,longitude:-35.7,accuracy:3,radius:50,version:1});
   if(previous)put(p+'histories/'+uid+'/attendance/'+wid,previous);
   const reply=x=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify(x)});
   const fetch=(url,o)=>{const body=JSON.parse(o.payload||'{}');
@@ -65,8 +65,8 @@ function runRevisionTests(read, check, Encoder){
    throw Error('Unexpected request');
   };
   const code=read('portal/frequencia/service/AttendanceCore.gs')+'\n'+read('portal/frequencia/service/Code.gs');
-  const mark=new Function('Date','UrlFetchApp','ScriptApp',code+'\nreturn mark_;')(Clock,{fetch},{getOAuthToken:()=> 'fixture'});
-  let result;try{result=mark(config,who,'start',position)}catch{result='denied'}
+  const mark=new Function('Date','UrlFetchApp','ScriptApp',code+'\nauthService_=()=>\'fixture-service\';return mark_;')(Clock,{fetch},{getOAuthToken:()=> 'fixture'});
+  let result;try{result=mark(config,who,'fixture-student','start',position)}catch{result='denied'}
   return {result,writes};
  }
  const marked=scenario();
@@ -170,7 +170,7 @@ function privatePdfFixture(){
  const perms=[{type:'user',role:'owner',emailAddress:c.ownerEmail},{type:'user',role:'reader',emailAddress:author}];
  let onFetch=()=>{},fetches=0,payload=bytes,who={uid:'reviewer',email:reviewer},responseCode=200;
  const adapter={get:(config,token,p)=>get(p),config:()=>c,identify:(config,token)=>{if(token!=='student-token')throw Error('Invalid');return who},perms:()=>perms,key,hash:b=>JSON.stringify(b)===JSON.stringify(bytes)?hash:'b'.repeat(64)};
- const run=new Function('adapter','Drive','UrlFetchApp','ScriptApp','Utilities',source+'\nget_=adapter.get;config_=adapter.config;identify_=adapter.identify;perms_=adapter.perms;key_=adapter.key;hash_=adapter.hash;return {readPeerPdf,peerPdfContext_,aclDesired_};')(adapter,{Files:{get:()=>meta}},{fetch:()=>{fetches++;onFetch();return {getResponseCode:()=>responseCode,getBlob:()=>({getBytes:()=>payload})}}},{getOAuthToken:()=>'owner-token'},{base64Encode:b=>Buffer.from(b).toString('base64')});
+ const run=new Function('adapter','Drive','UrlFetchApp','ScriptApp','Utilities',source+'\nget_=adapter.get;config_=adapter.config;identify_=adapter.identify;perms_=adapter.perms;key_=adapter.key;hash_=adapter.hash;aclToken_=()=>\'firebase-journal-token\';return {readPeerPdf,peerPdfContext_,aclDesired_};')(adapter,{Files:{get:()=>meta}},{fetch:(url,opts)=>{assert.equal(opts.headers.Authorization,'Bearer owner-token');fetches++;onFetch();return {getResponseCode:()=>responseCode,getBlob:()=>({getBytes:()=>payload})}}},{getOAuthToken:()=>'owner-token'},{base64Encode:b=>Buffer.from(b).toString('base64')});
  return {c,root,topic,cls,act,id,portal,put,get,meta,perms,run,fetches:()=>fetches,fetchHook:f=>onFetch=f,setPayload:x=>payload=x,setWho:x=>who=x,setResponse:x=>responseCode=x,read:(t=topic,token='student-token')=>run.readPeerPdf(token,cls,act,t)};
 }
 test('PDF privado: leitor atribuído recebe bytes sem compartilhar o arquivo',()=>{
@@ -232,27 +232,27 @@ function qrServiceFixture(){
  const cfg={enabled:true,attendanceCandidate:true,attendanceAutoEnabled:true,activeTerm:term,pilotOnly:true,classIds:c.classIds,pilotUntil:'2026-12-15T22:00:00Z'};
  put(['portalV2Config','current'],cfg);put(['portalV2Offers',term,'emailAssignments',email],{active:true,classId:cls});
  put(p,{term,status:'active'});put([...p,'eligibleEmails',email],{active:true,uid});put([...p,'members',uid],{email});
- const windows={};for(const phase of ['start','end']){const wid='2026-12-15-'+phase;windows[phase]={date:'2026-12-15',phase,opensAt:phase==='start'?'2026-12-15T20:00:00Z':'2026-12-15T21:00:00Z',closesAt:phase==='start'?'2026-12-15T20:20:00Z':'2026-12-15T21:20:00Z',cancelled:false,locationId:'loc'};put([...p,'attendanceSchedule',wid],windows[phase])}
- put([...p,'locations','loc'],{latitude:-9.6,longitude:-35.7,accuracy:5,radius:50});
+ const windows={};for(const phase of ['start','end']){const wid='2026-12-15-'+phase;windows[phase]={date:'2026-12-15',phase,opensAt:phase==='start'?'2026-12-15T20:00:00Z':'2026-12-15T21:00:00Z',closesAt:phase==='start'?'2026-12-15T20:20:00Z':'2026-12-15T21:20:00Z',cancelled:false,locationId:'loc',version:1};put([...p,'attendanceSchedule',wid],windows[phase])}
+ put([...p,'locations','loc'],{latitude:-9.6,longitude:-35.7,accuracy:5,radius:50,version:1});
  let failCommit=false;
  const adapter={
   request:(url,token,body)=>{
-   assert.equal(token,'fixture-owner-oauth');
+   assert.equal(token,'fixture-service');
    if(url.endsWith(':beginTransaction'))return {transaction:'fixture-tx'};
    if(url.endsWith(':rollback')){rollbacks++;return {}}
    if(!url.endsWith(':commit'))throw Error('Unexpected');
-   assert.equal(body.transaction,'fixture-tx');assert.equal(body.writes.length,2);
+   assert.equal(body.transaction,undefined);assert.equal(body.writes.length,2);
    if(failCommit)throw Error('commit failed');
    for(const w of body.writes){assert.equal(w.currentDocument.exists,false);if(data.has(w.update.name))throw Error('exists');assert.ok(w.updateTransforms.length===1)}
    commits++;writes.push(...body.writes);
    for(const w of body.writes)data.set(w.update.name,Object.fromEntries(Object.entries(w.update.fields).map(([k,v])=>[k,v.integerValue!==undefined?Number(v.integerValue):v.stringValue??v.booleanValue])));
    return {commitTime:new Date(now).toISOString(),writeResults:[{},{}]};
   },
-  read:(config,token,tx,paths)=>{assert.equal(tx,'fixture-tx');return paths.map(path=>data.get(path)??null)}
+  read:(config,token,paths)=>{assert.ok(['fixture-service','fixture-student'].includes(token));return paths.map(path=>data.get(path)??null)}
  };
- const fn=new Function('Date','ScriptApp','adapter',source+'\nrequest_=adapter.request;read_=adapter.read;return mark_;')(Clock,{getOAuthToken:()=>'fixture-owner-oauth'},adapter);
+ const fn=new Function('Date','ScriptApp','adapter',source+'\nrequest_=adapter.request;read_=adapter.read;authService_=()=>\'fixture-service\';return mark_;')(Clock,{getOAuthToken:()=>'fixture-owner-oauth'},adapter);
  const who={uid,email},point={latitude:-9.6,longitude:-35.7,accuracy:5};
- return {cfg,c,who,point,windows,put,p,mark:(phase,position=point)=>fn(c,who,phase,position),setNow:t=>now=Date.parse(t),commits:()=>commits,rollbacks:()=>rollbacks,writes:()=>writes,fail:()=>failCommit=true};
+ return {cfg,c,who,point,windows,put,p,mark:(phase,position=point)=>fn(c,who,'fixture-student',phase,position),setNow:t=>now=Date.parse(t),commits:()=>commits,rollbacks:()=>rollbacks,writes:()=>writes,fail:()=>failCommit=true};
 }
 test('QR Apps Script: duas etapas independentes, recibos atômicos e idempotência, sem persistir GPS',()=>{
  const f=qrServiceFixture();assert.equal(f.mark('start'),'confirmed');assert.equal(f.mark('start'),'confirmed');
@@ -264,7 +264,7 @@ test('QR Apps Script: duas etapas independentes, recibos atômicos e idempotênc
 });
 test('QR Apps Script: fecha quando vínculo, flags, prazo ou escopo divergem',()=>{
  for(const change of [f=>f.cfg.attendanceAutoEnabled=false,f=>f.cfg.classIds=[...f.cfg.classIds,'unexpected'],f=>f.cfg.pilotUntil='2026-12-15T19:00:00Z',f=>f.put([...f.p,'eligibleEmails',f.who.email],{active:false,uid:f.who.uid}),f=>f.put([...f.p,'members',f.who.uid],{email:'different@example.test'})]){
-  const f=qrServiceFixture();change(f);assert.throws(()=>f.mark('start'));assert.equal(f.commits(),0);assert.equal(f.rollbacks(),1);
+  const f=qrServiceFixture();change(f);assert.throws(()=>f.mark('start'));assert.equal(f.commits(),0);assert.equal(f.rollbacks(),0);
  }
 });
 test('QR Apps Script: não sobrescreve falta administrativa; GPS incerto ou fora não grava',()=>{
@@ -274,7 +274,7 @@ test('QR Apps Script: não sobrescreve falta administrativa; GPS incerto ou fora
  assert.equal(f.mark('start'),'review');assert.equal(f.commits(),0);
 });
 test('QR Apps Script: falha de commit nunca produz confirmação',()=>{
- const f=qrServiceFixture();f.fail();assert.throws(()=>f.mark('start'));assert.equal(f.commits(),0);assert.equal(f.rollbacks(),1);
+ const f=qrServiceFixture();f.fail();assert.throws(()=>f.mark('start'));assert.equal(f.commits(),0);assert.equal(f.rollbacks(),0);
 });
 
 

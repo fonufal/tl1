@@ -1,0 +1,18 @@
+name: TL1 - verificador de PDF por link
+on:
+  pull_request:
+    paths:
+      - 'portal/arquivos/PublicDrivePdf.gs'
+      - 'portal/tests/public-drive-pdf.test.mjs'
+      - '.github/workflows/tl1-public-drive-pdf.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test portal/tests/public-drive-pdf.test.mjs

@@ -1,4 +1,6 @@
 // Integration fragment only. Put inside match /portalV2Classes/{classId}.
+// Reserve UID tl1-attendance-service-v1 outside all generic signedIn() paths.
+// Configure portalV2ServiceGrants/attendance as a private admin-only grant.
 // Replace existing /locations and /attendanceSchedule matches. Do not leave permissive
 // matches in parallel. In existing generic /histories match, exclude attendance from the
 // admin write allowance and retain reads. Preserve all other historical paths unchanged.
@@ -24,6 +26,49 @@ function attMemberPath(uid) {
 function attVersion(next) {
   return next is int && ((resource == null && next == 1) ||
     (resource != null && next == resource.data.get('version',0) + 1));
+}
+function attServiceClass() {
+  let c = portalConfigData();
+  let grant = get(/databases/$(database)/documents/portalV2ServiceGrants/attendance).data;
+  return tl1PasswordMachine('tl1-attendance-service-v1') && grant.uid == request.auth.uid && grant.email == request.auth.token.email
+    && c.get('attendanceCandidate', false) == true && c.get('attendanceAutoEnabled', false) == true
+    && grant.get('active', false) == true && grant.term == c.get('activeTerm', '')
+    && classId in grant.classIds && portalActiveClass(c, portalClassRecord(classId), classId);
+}
+function attQrStudent(uid) {
+  let email = get(attMemberPath(uid)).data.email;
+  let term = portalConfigData().activeTerm;
+  let en = get(/databases/$(database)/documents/portalV2Classes/$(classId)/eligibleEmails/$(email)).data;
+  let assignment = get(portalOfferAssignment(term,email)).data;
+  return en.active == true && en.uid == uid && assignment.active == true && assignment.classId == classId;
+}
+function attQrPair(result, audit, uid, windowId) {
+  let w = get(attWindowPath(windowId)).data;
+  let loc = get(attLocationPath(w.locationId)).data;
+  return result.keys().hasOnly(['state','date','phase','origin','version','auditId','updatedAt'])
+    && result.state == 'present' && result.origin == 'qr' && result.version == 1
+    && result.date == w.date && result.phase == w.phase && windowId == w.date + '-' + w.phase
+    && w.cancelled == false && request.time >= w.opensAt && request.time < w.closesAt
+    && result.auditId == windowId + '-1' && result.updatedAt == request.time
+    && audit.keys().hasOnly(['state','previous','reason','windowId','uid','actor','version','at','windowVersion','locationVersion'])
+    && audit.state == 'present' && audit.previous == 'unheld' && audit.reason == 'Validação automática por janela e perímetro'
+    && audit.windowId == windowId && audit.uid == uid && audit.actor == 'attendance-service' && audit.version == 1
+    && audit.at == request.time && audit.windowVersion is int && audit.windowVersion == w.version
+    && audit.locationVersion is int && audit.locationVersion == loc.version;
+}
+function attQrResult(uid, windowId) {
+  let path = attAuditPath(uid,windowId + '-1');
+  return attServiceClass() && attQrStudent(uid) && !exists(path)
+    && attQrPair(request.resource.data,getAfter(path).data,uid,windowId);
+}
+function attQrAudit(uid, changeId) {
+  let w = request.resource.data.windowId;
+  let path = attResultPath(uid,w);
+  // The reciprocal result-create rule enforces roster eligibility and full pair validation.
+  // No existing result can be used to manufacture missing audit records.
+  let result = getAfter(path).data;
+  return attServiceClass() && changeId == w + '-1' && !exists(path)
+    && result.auditId == changeId && result.updatedAt == request.time;
 }
 function attLocData() {
   let d = request.resource.data;
@@ -63,6 +108,7 @@ function attResultData(uid,windowId) {
     && a.previous != a.state;
 }
 match /locations/{locationId} {
+  allow get: if attServiceClass();
   allow get,list: if portalAdmin() && attEnabled();
   allow create,update: if portalAdmin() && attEnabled()
     && locationId.matches('[A-Za-z0-9_-]{1,64}') && attLocData();
@@ -83,9 +129,11 @@ match /attendanceSchedule/{windowId} {
   }
 }
 match /histories/{uid}/attendance/{windowId} {
+  allow create: if attQrResult(uid,windowId);
   allow create,update: if portalAdmin() && attEnabled() && attResultData(uid,windowId);
 }
 match /attendanceAudit/{uid}/changes/{changeId} {
+  allow create: if attQrAudit(uid,changeId);
   allow get,list: if portalAdmin() && attEnabled();
   allow create: if portalAdmin() && attEnabled()
     && request.resource.data.keys().hasOnly(['state','reason','previous','windowId','uid','actor','version','at'])

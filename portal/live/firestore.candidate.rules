@@ -2,25 +2,30 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function tl1PasswordMachine(id) {
+      return request.auth != null && request.auth.uid == id
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.get('tl1_machine', false) == true
+        && request.auth.token.get('email', '') == id + '@example.invalid';
+    }
     function signedIn() {
-      return request.auth != null && request.auth.uid != 'tl1-public-drive-service-v1' && request.auth.token.get('tl1_public_drive_service',false) != true;
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.get('email_verified',false) == true
+        && !(request.auth.uid in ['tl1-attendance-service-v1','tl1-private-files-service-v1','tl1-public-drive-service-v1'])
+        && request.auth.token.get('tl1_machine',false) != true;
     }
-
-    function googleUser() {
-      return signedIn()
-        && request.auth.token.email_verified == true
-        && request.auth.token.firebase.sign_in_provider == 'google.com';
-    }
+    function googleUser() { return signedIn(); }
 
     function adminPath() {
       return /databases/$(database)/documents/admins/$(request.auth.uid);
     }
 
-    function isAdmin() {
-      return signedIn()
-        && exists(adminPath())
-        && get(adminPath()).data.active == true;
+    function adminRecordActive() {
+      let admin=get(adminPath());
+      return admin != null && admin.data.active==true;
     }
+    function isAdmin() { return signedIn() && adminRecordActive(); }
 
     function classPath(classId) {
       return /databases/$(database)/documents/classes/$(classId);
@@ -399,7 +404,7 @@ service cloud.firestore {
     }
     // CANDIDATO: namespace isolado. Não publicar sem emulador e revisão.
     // Os matches legados acima permanecem inalterados.
-    function portalAdmin() { return googleUser() && isAdmin(); }
+    function portalAdmin() { return googleUser() && adminRecordActive(); }
     function portalEmail() {
       return request.auth.token.email.lower();
     }
@@ -511,6 +516,16 @@ service cloud.firestore {
     function portalParticipant(classId, runId, uid) {
       return /databases/$(database)/documents/portalV2Classes/$(classId)/quizRuns/$(runId)/participants/$(uid);
     }
+    match /portalV2ServiceGrants/attendance {
+      allow read: if portalAdmin();
+      allow create, update: if portalAdmin()
+        && request.resource.data.keys().hasOnly(['active','term','classIds','uid','email'])
+        && request.resource.data.uid == 'tl1-attendance-service-v1'
+        && request.resource.data.email == 'tl1-attendance-service-v1@example.invalid'
+        && request.resource.data.active is bool && request.resource.data.term is string
+        && request.resource.data.classIds is list && request.resource.data.classIds.size() <= 2;
+      allow delete: if false;
+    }
     match /portalV2Config/{id} {
       allow get: if googleUser() && id == 'current';
       allow list, write: if portalAdmin();
@@ -555,8 +570,29 @@ service cloud.firestore {
     match /portalV2Activities/{activityId} {
       allow read, write: if portalAdmin();
     }
+    function classAboutActiveStaff(classId) {
+      let grant=portalStaff(classId);
+      return grant.active==true && grant.email==portalEmail()
+        && (grant.role=='projector' || (grant.role=='monitor'
+          && grant.scopes is list && grant.scopes.hasAny(['presentations','attendance','quiz'])));
+    }
+    function classAboutHistoricalMember(classId) {
+      let member=get(portalMembership(classId,request.auth.uid)).data;
+      return member.email==portalEmail() && member.get('historicalAccess',false)==true;
+    }
+    function classAboutMemberOrStaff(classId) {
+      let config=portalConfigData();
+      let record=portalClassRecord(classId);
+      return request.auth.token.email is string && portalConfigEnabled(config)
+        && ((portalActiveClass(config,record,classId)
+          && ((portalAssignmentMatches(config.activeTerm,classId) && portalMembershipMatches(classId)) || classAboutActiveStaff(classId)))
+          || (record.get('status','active')=='archived'
+            && portalScopeAllows(config,classId) && classAboutHistoricalMember(classId)));
+    }
     match /portalV2Classes/{classId} {
-      allow get: if portalAdmin() || portalMember(classId) || (portalEnabled() && (portalHistorical(classId) || portalProjector(classId) || portalMonitor(classId, 'presentations') || portalMonitor(classId, 'attendance') || portalMonitor(classId, 'quiz')));
+      // Consolidate the shared authentication and class lookups: repeating the
+      // same monitor checks three times can exceed the 1000-expression budget.
+      allow get: if googleUser() && (adminRecordActive() || classAboutMemberOrStaff(classId));
       allow list, write: if portalAdmin();
       match /roles/{uid} {
         allow get: if portalAdmin() || (googleUser() && uid == request.auth.uid
@@ -682,7 +718,7 @@ service cloud.firestore {
       // Resumos privados; detalhes em documento separado para liberação explícita.
       match /histories/{uid}/{module}/{recordId} {
         allow get, list: if portalAdmin() || ((portalMember(classId) || (portalEnabled() && portalHistorical(classId))) && uid == request.auth.uid);
-        allow write: if portalAdmin() && module in ['quiz','presentations'];
+        allow write: if module in ['quiz','presentations'] && portalAdmin();
         match /released/{id} {
           allow get: if portalAdmin() || (
             (portalMember(classId) || (portalEnabled() && portalHistorical(classId))) && uid == request.auth.uid
@@ -717,6 +753,50 @@ service cloud.firestore {
       function attVersion(next) {
         return next is int && ((resource == null && next == 1) ||
           (resource != null && next == resource.data.get('version',0) + 1));
+      }
+      function attServiceClass() {
+        let c = portalConfigData();
+        let grant = get(/databases/$(database)/documents/portalV2ServiceGrants/attendance).data;
+        return tl1PasswordMachine('tl1-attendance-service-v1')
+          && grant.uid == request.auth.uid && grant.email == request.auth.token.email
+          && c.get('attendanceCandidate', false) == true && c.get('attendanceAutoEnabled', false) == true
+          && grant.get('active', false) == true && grant.term == c.get('activeTerm', '')
+          && classId in grant.classIds && portalActiveClass(c, portalClassRecord(classId), classId);
+      }
+      function attQrStudent(uid) {
+        let email = get(attMemberPath(uid)).data.email;
+        let term = portalConfigData().activeTerm;
+        let en = get(/databases/$(database)/documents/portalV2Classes/$(classId)/eligibleEmails/$(email)).data;
+        let assignment = get(portalOfferAssignment(term,email)).data;
+        return en.active == true && en.uid == uid && assignment.active == true && assignment.classId == classId;
+      }
+      function attQrPair(result, audit, uid, windowId) {
+        let w = get(attWindowPath(windowId)).data;
+        let loc = get(attLocationPath(w.locationId)).data;
+        return result.keys().hasOnly(['state','date','phase','origin','version','auditId','updatedAt'])
+          && result.state == 'present' && result.origin == 'qr' && result.version == 1
+          && result.date == w.date && result.phase == w.phase && windowId == w.date + '-' + w.phase
+          && w.cancelled == false && request.time >= w.opensAt && request.time < w.closesAt
+          && result.auditId == windowId + '-1' && result.updatedAt == request.time
+          && audit.keys().hasOnly(['state','previous','reason','windowId','uid','actor','version','at','windowVersion','locationVersion'])
+          && audit.state == 'present' && audit.previous == 'unheld' && audit.reason == 'Validação automática por janela e perímetro'
+          && audit.windowId == windowId && audit.uid == uid && audit.actor == 'attendance-service' && audit.version == 1
+          && audit.at == request.time && audit.windowVersion is int && audit.windowVersion == w.version
+          && audit.locationVersion is int && audit.locationVersion == loc.version;
+      }
+      function attQrResult(uid, windowId) {
+        let path = attAuditPath(uid,windowId + '-1');
+        return attServiceClass() && attQrStudent(uid) && !exists(path)
+          && attQrPair(request.resource.data,getAfter(path).data,uid,windowId);
+      }
+      function attQrAudit(uid, changeId) {
+        let w = request.resource.data.windowId;
+        let path = attResultPath(uid,w);
+        // The reciprocal result-create rule enforces roster eligibility and full pair validation.
+        // No existing result can be used to manufacture missing audit records.
+        let result = getAfter(path).data;
+        return attServiceClass() && changeId == w + '-1' && !exists(path)
+          && result.auditId == changeId && result.updatedAt == request.time;
       }
       function attLocData() {
         let d = request.resource.data;
@@ -756,6 +836,7 @@ service cloud.firestore {
           && a.previous != a.state;
       }
       match /locations/{locationId} {
+        allow get: if attServiceClass();
         allow get,list: if portalAdmin() && attEnabled();
         allow create,update: if portalAdmin() && attEnabled()
           && locationId.matches('[A-Za-z0-9_-]{1,64}') && attLocData();
@@ -777,9 +858,11 @@ service cloud.firestore {
         }
       }
       match /histories/{uid}/attendance/{windowId} {
+        allow create: if request.resource.data.get('origin','') == 'qr' && attQrResult(uid,windowId);
         allow create,update: if portalAdmin() && attEnabled() && attResultData(uid,windowId);
       }
       match /attendanceAudit/{uid}/changes/{changeId} {
+        allow create: if request.resource.data.get('actor','') == 'attendance-service' && attQrAudit(uid,changeId);
         allow get,list: if portalAdmin() && attEnabled();
         allow create: if portalAdmin() && attEnabled()
           && request.resource.data.keys().hasOnly(['state','reason','previous','windowId','uid','actor','version','at'])
@@ -890,8 +973,9 @@ service cloud.firestore {
     function publicDriveService(c) {
       let grant=get(/databases/$(database)/documents/portalV2ServiceGrants/publicDrive).data;
       return request.auth != null && request.auth.uid=='tl1-public-drive-service-v1'
-        && request.auth.token.get('tl1_public_drive_service',false)==true && request.auth.token.firebase.sign_in_provider=='custom'
-        && grant.active==true && grant.uid==request.auth.uid && c in grant.classIds
+        && request.auth.token.get('tl1_machine',false)==true && request.auth.token.firebase.sign_in_provider=='password'
+        && request.auth.token.get('email','')=='tl1-public-drive-service-v1@example.invalid'
+        && grant.active==true && grant.uid==request.auth.uid && grant.email==request.auth.token.email && c in grant.classIds
         && grant.term==portalConfigData().activeTerm && portalActiveClass(portalConfigData(),portalClassRecord(c),c)
         && portalConfigData().get('publicDrivePdfEnabled',false)==true && presentationsEnabled();
     }
@@ -1217,7 +1301,8 @@ service cloud.firestore {
 
     // Inserir dentro de match /databases/{database}/documents; depende dos helpers do portal.
     function courseEnabled() {
-      return portalEnabled() && get(/databases/$(database)/documents/portalV2Config/current).data.get('courseLessonsEnabled', false) == true;
+      let config=portalConfigData();
+      return portalConfigEnabled(config) && config.get('courseLessonsEnabled',false)==true;
     }
     function courseClass(classId) {
       return get(/databases/$(database)/documents/portalV2Classes/$(classId)).data;
@@ -1229,16 +1314,18 @@ service cloud.firestore {
       let full = timestamp.date(int(term[7:11]), int(term[11:13]), int(term[13:15]));
       return full.year() == int(term[7:11]) && full.month() == int(term[11:13]) && full.day() == int(term[13:15]);
     }
-    function courseTermAllowed(term) {
-      let c = portalConfigData();
+    function courseTermAllowedForConfig(term,c) {
       return term is string && (c.get('pilotOnly', false) == true
         ? term == c.get('activeTerm', '') && term.matches('^piloto-2[0-9]{7}$') && coursePilotTerm(term)
         : c.get('pilotOnly', false) == false && term.matches('^[0-9]{4}[.][12]$'));
     }
+    function courseTermAllowed(term) {
+      return courseTermAllowedForConfig(term,portalConfigData());
+    }
     function courseClassAllowed(classId) {
       let c = portalConfigData();
       let term = courseClass(classId).term;
-      return courseTermAllowed(term) && (c.get('pilotOnly', false) == true
+      return courseTermAllowedForConfig(term,c) && (c.get('pilotOnly', false) == true
         ? portalScopeAllows(c, classId) && classId in [term + '-a', term + '-b']
         : !classId.matches('^piloto-.*$'));
     }
@@ -1300,16 +1387,18 @@ service cloud.firestore {
       let draftId = d.sourceScope + ':' + lessonId;
       let draft = get(/databases/$(database)/documents/portalV2CourseOffers/$(term)/drafts/$(draftId)).data;
       let rev = string(d.revision);
+      let target=courseClass(classId);
+      let config=portalConfigData();
       return d.keys().hasOnly(['term','lessonId','sourceScope','date','state','unit','title','description','readings','pdfId','downloadVerified','availableAt','revision','draftRevision','publishedAt'])
-        && courseMetadata(d) && d.lessonId == lessonId && term == courseClass(classId).term
-        && courseClass(classId).get('status','active') == 'active'
+        && courseMetadata(d) && d.lessonId == lessonId && term == target.term
+        && target.get('status','active') == 'active'
         && d.sourceScope in ['TODAS',classId]
         && d.draftRevision == draft.revision && d.date == draft.date && d.state == draft.state
         && d.unit == draft.unit && d.title == draft.title && d.description == draft.description
         && d.readings == draft.readings && d.pdfId == draft.pdfId
         && (d.state != 'ministrada' || draft.completedTime != '')
         && d.downloadVerified == (d.pdfId != '')
-        && (d.pdfId=='' || (portalConfigData().get('courseVerifyEnabled',false)==true ? courseAclVerified(classId,d) : portalConfigData().get('courseManualAclAllowed',false)==true))
+        && (d.pdfId=='' || (config.get('courseVerifyEnabled',false)==true ? courseAclVerified(classId,d) : config.get('courseManualAclAllowed',false)==true))
         && d.availableAt is timestamp
         && d.availableAt == courseLocalEnd(d.date, d.state == 'ministrada' ? draft.completedTime : '00:00')
         && d.availableAt <= request.time
@@ -1333,6 +1422,82 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/portalV2Classes/$(classId)/courseLessons/$(lessonId)).data == request.resource.data;
         allow update, delete: if false;
       }
+    }
+
+    // Include inside match /databases/{database}/documents of the effective Rules.
+    // Service binding is not writable through the client SDK. Revocation is immediate:
+    // set active=false in the binding before revoking the Firebase refresh token.
+    function aclService() {
+      let grant = get(/databases/$(database)/documents/portalV2FileService/private).data;
+      return tl1PasswordMachine('tl1-private-files-service-v1')
+        && grant.active == true && grant.uid == request.auth.uid && grant.email == request.auth.token.email;
+    }
+    function aclServiceTerm(term) {
+      return aclService() && get(/databases/$(database)/documents/portalV2FileService/private).data.term == term;
+    }
+    function aclServiceClass(c) {
+      return aclService() && c in get(/databases/$(database)/documents/portalV2FileService/private).data.classIds;
+    }
+    function aclFileRow(term,id) {
+      let d=request.resource.data;
+      let b=d.binding;
+      return d.keys().hasOnly(['fileId','term','binding','grants','createdAt','updatedAt',
+        'publicationVerifiedAt','publication','intentUntil','lastStatus','peerReaders'])
+        && d.fileId==id && d.term==term && d.createdAt is string && d.updatedAt==request.time
+        && d.grants is map
+        && ((b.kind=='delivery' && b.keys().hasOnly(['kind','cls','act','topic','uid','author'])
+             && aclServiceClass(b.cls) && b.act is string && b.topic is string && b.uid is string && b.author is string)
+           || (b.kind=='slides' && b.keys().hasOnly(['kind','lessonId','classes'])
+             && b.lessonId is string && b.classes is list && b.classes.size()>0
+             && b.classes.hasOnly(get(/databases/$(database)/documents/portalV2FileService/private).data.classIds)));
+    }
+    match /portalV2Config/current { allow get: if aclService(); }
+    match /portalV2Offers/{term}/fileAcl/{id} {
+      allow get,list: if aclServiceTerm(term);
+      allow create: if aclServiceTerm(term) && aclFileRow(term,id);
+      allow update: if aclServiceTerm(term) && aclFileRow(term,id)
+        && request.resource.data.binding==resource.data.binding
+        && request.resource.data.createdAt==resource.data.createdAt;
+    }
+    match /portalV2Offers/{term}/fileAclJobs/{id} {
+      allow get: if aclServiceTerm(term);
+      allow create,update: if aclServiceTerm(term) && id.matches('^[0-9a-f]{64}$')
+        && request.resource.data.keys().hasOnly(['cls','act','signature','cursor','verifiedCursor','status','intentUntil','updatedAt'])
+        && aclServiceClass(request.resource.data.cls) && request.resource.data.act is string
+        && request.resource.data.updatedAt==request.time;
+    }
+    match /portalV2Offers/{term}/emailAssignments/{email} {
+      allow get,list: if aclServiceTerm(term);
+    }
+    match /portalV2Classes/{c} {
+      allow get: if aclServiceClass(c);
+      match /eligibleEmails/{email} { allow get,list: if aclServiceClass(c); }
+      match /members/{uid} { allow get: if aclServiceClass(c); }
+      match /roles/{uid} { allow list: if aclServiceClass(c); }
+      match /presentationRoles/{uid} { allow list: if aclServiceClass(c); }
+      match /courseLessons/{lesson} { allow get: if aclServiceClass(c); }
+      match /presentationActivities/{act} {
+        allow get: if aclServiceClass(c);
+        match /submissions/{topic} { allow get: if aclServiceClass(c); }
+        match /peerState/current { allow get: if aclServiceClass(c); }
+        match /peerAccessReceipts/current {
+          allow get: if aclServiceClass(c);
+          allow create,update: if aclServiceClass(c) && aclPeerReceipt(c,act);
+        }
+      }
+    }
+    function aclPeerReceipt(c,act) {
+      let d=request.resource.data;
+      let s=get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(act)/peerState/current).data;
+      let a=get(/databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(act)).data;
+      let cl=get(/databases/$(database)/documents/portalV2Classes/$(c)).data;
+      return d.verifiedAt==request.time && d.generation==s.generation && d.preparedAt==s.preparedAt
+        && ((s.phase=='resetting' && d.kind=='reset' && d.resetAt==s.resetAt
+            && d.keys().hasOnly(['kind','generation','preparedAt','resetAt','verifiedAt']))
+          || (s.phase=='prepared' && d.kind=='open' && d.deliveryMode=='private-viewer'
+            && d.rosterRevision==cl.get('rosterRevision',0) && d.deadline==a.peerDeadline
+            && d.signature.matches('^[0-9a-f]{64}$')
+            && d.keys().hasOnly(['kind','generation','preparedAt','verifiedAt','rosterRevision','deadline','deliveryMode','signature'])));
     }
 
   }

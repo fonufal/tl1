@@ -6,9 +6,17 @@ if(!/^(127\.0\.0\.1|localhost):\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST||'
 const env=await initializeTestEnvironment({projectId:'demo-tl1-public-drive',firestore:{rules:readFileSync(new URL('../live/firestore.candidate.rules',import.meta.url),'utf8')}});
 const d=(db,p)=>doc(db,p),root='portalV2Classes/c1/presentationActivities/a',serviceUid='tl1-public-drive-service-v1',grant='portalV2ServiceGrants/publicDrive',cfg='portalV2Config/current';
 const custom={tl1_public_drive_service:true,firebase:{sign_in_provider:'custom'}};
+const machine={tl1_machine:true,email:serviceUid+'@example.invalid',firebase:{sign_in_provider:'password'}};
 const auth=u=>({email:u+'@example.test',email_verified:true,firebase:{sign_in_provider:'google.com'}});
-const service=env.authenticatedContext(serviceUid,custom).firestore(),student=env.authenticatedContext('u1',auth('u1')).firestore(),peer=env.authenticatedContext('u2',auth('u2')).firestore(),fake=env.authenticatedContext('other',custom).firestore();
+const service=env.authenticatedContext(serviceUid,machine).firestore(),student=env.authenticatedContext('u1',auth('u1')).firestore(),peer=env.authenticatedContext('u2',auth('u2')).firestore(),fake=env.authenticatedContext('other',custom).firestore();
 const teacher=env.authenticatedContext('prof',auth('prof')).firestore();
+const wrongUid=env.authenticatedContext('unknown-machine',machine).firestore();
+const wrongEmail=env.authenticatedContext(serviceUid,{...machine,email:'wrong@example.invalid'}).firestore();
+const googleService=env.authenticatedContext(serviceUid,{...machine,firebase:{sign_in_provider:'google.com'}}).firestore();
+const oldCustomService=env.authenticatedContext(serviceUid,custom).firestore();
+const missingClaim=env.authenticatedContext(serviceUid,{...machine,tl1_machine:false}).firestore();
+const wrongRole=env.authenticatedContext('tl1-attendance-service-v1',{...machine,email:'tl1-attendance-service-v1@example.invalid'}).firestore();
+const privateFiles=env.authenticatedContext('tl1-private-files-service-v1',{...machine,email:'tl1-private-files-service-v1@example.invalid'}).firestore();
 const seed=fn=>env.withSecurityRulesDisabled(c=>fn(c.firestore()));
 const future=()=>Timestamp.fromMillis(Date.now()+3600000),past=()=>Timestamp.fromMillis(Date.now()-3600000);
 const fileId='1234567890abcdef',link='https://drive.google.com/file/d/'+fileId+'/view?resourcekey=0-key';
@@ -19,7 +27,7 @@ try{
  const deadline=future(),peerDeadline=Timestamp.fromMillis(Date.now()+7200000),preparedAt=past();
  await seed(async db=>{for(const [k,v] of Object.entries({
   [cfg]:{enabled:true,presentationsEnabled:true,peerDeliveryEnabled:true,peerPrivateViewerEnabled:true,publicDrivePdfEnabled:true,activeTerm:'2026.2',classIds:['c1','c2']},
-  [grant]:{active:true,uid:serviceUid,term:'2026.2',classIds:['c1']},
+  [grant]:{active:true,uid:serviceUid,email:serviceUid+'@example.invalid',term:'2026.2',classIds:['c1']},
   'portalV2Classes/c1':{term:'2026.2',status:'active',rosterRevision:0},
   'portalV2Classes/c2':{term:'2026.2',status:'active'},
   [root]:{published:true,kind:'delivery',format:'pdf',mode:'individual',peerReviewCount:1,deadline,peerDeadline,locked:false},
@@ -38,6 +46,10 @@ try{
  await assertFails(setDoc(d(student,path),submission));
  await assertFails(setDoc(d(student,path),{destination:'drive',format:'pdf',reference:'',submittedBy:'u1',submittedAt:serverTimestamp(),link:'https://drive.google.com/file/d/'+fileId+'/view'}));
  await assertFails(setDoc(d(fake,path),submission));
+ for(const denied of [wrongUid,wrongEmail,googleService,oldCustomService,missingClaim,wrongRole,privateFiles]){
+  await assertFails(setDoc(d(denied,path),submission));
+  await assertFails(getDoc(d(denied,'classes/legacy')));
+ }
  await assertFails(setDoc(d(service,path),{...submission,sha256:'bad'}));
  await assertFails(setDoc(d(service,path),{...submission,submittedBy:'u2'}));
  await assertFails(setDoc(d(service,path),{...submission,link:'https://evil.example/file/d/'+fileId}));
@@ -69,7 +81,13 @@ try{
  await seed(db=>updateDoc(d(db,root+'/peerAssignments/u2'),{targets:['legacy']}));
  await seed(db=>setDoc(d(db,root+'/submissions/legacy'),{destination:'external',submittedBy:'u1',link:'https://example.test/video'}));
  await assertSucceeds(setDoc(d(peer,root+'/peerScores/u2/items/legacy'),mark));
+ await seed(db=>updateDoc(d(db,state),{phase:'prepared'}));
+ await assertSucceeds(setDoc(d(service,receipt),r));
  await seed(db=>updateDoc(d(db,grant),{active:false}));
  await assertFails(setDoc(d(service,receipt),r));
- console.log('30 verificações da entrega pública e do fluxo legado concluídas');
+ await assertFails(getDoc(d(service,'classes/legacy')));
+ await seed(db=>deleteDoc(d(db,grant)));
+ await assertFails(setDoc(d(service,receipt),r));
+ await assertFails(getDoc(d(service,'classes/legacy')));
+ console.log('Verificações concluídas: entrega pública, funções separadas por UID/provedor/claim, revogação e fluxo legado.');
 }finally{await env.cleanup()}

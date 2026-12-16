@@ -1,15 +1,27 @@
 // Public link delivery uses a distinct Firebase identity, not Drive OAuth or IAM.
-function publicDriveToken_(c){
- const refresh=PropertiesService.getScriptProperties().getProperty('TL1_PUBLIC_DRIVE_FIREBASE_REFRESH_TOKEN');
- const uid='tl1-public-drive-service-v1';
- if(!refresh)throw Error('SERVICO_INDISPONIVEL');
- const r=UrlFetchApp.fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(c.apiKey),{method:'post',payload:{grant_type:'refresh_token',refresh_token:refresh},muteHttpExceptions:true,followRedirects:false});
- if(r.getResponseCode()!==200)throw Error('SERVICO_INDISPONIVEL');
- const d=JSON.parse(r.getContentText());
- if(d.user_id!==uid||typeof d.id_token!=='string')throw Error('SERVICO_INDISPONIVEL');
- const claims=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(d.id_token.split('.')[1])).getDataAsString());
- if(claims.sub!==uid||claims.aud!==c.projectId||claims.iss!=='https://securetoken.google.com/'+c.projectId||claims.firebase?.sign_in_provider!=='custom'||claims.tl1_public_drive_service!==true||claims.exp<=Date.now()/1000+60)throw Error('SERVICO_INDISPONIVEL');
- return d.id_token;
+function publicDriveToken_(c,lockHeld=false){
+ const lock=lockHeld?null:LockService.getScriptLock();
+ if(lock&&!lock.tryLock(1000))throw Error('SERVICO_INDISPONIVEL');
+ try{
+  const props=PropertiesService.getScriptProperties(),secret='TL1_PUBLIC_DRIVE_FIREBASE_REFRESH_TOKEN';
+  const refresh=props.getProperty(secret);
+  const uid='tl1-public-drive-service-v1',email='tl1-public-drive-service-v1@example.invalid';
+  if(!refresh)throw Error('SERVICO_INDISPONIVEL');
+  const r=UrlFetchApp.fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(c.apiKey),{method:'post',payload:{grant_type:'refresh_token',refresh_token:refresh},muteHttpExceptions:true,followRedirects:false});
+  if(r.getResponseCode()!==200)throw Error('SERVICO_INDISPONIVEL');
+  const d=JSON.parse(r.getContentText());
+  if(d.user_id!==uid||typeof d.id_token!=='string')throw Error('SERVICO_INDISPONIVEL');
+  const claims=JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(d.id_token.split('.')[1])).getDataAsString());
+  // This reserved Firebase identifier is not an email inbox. Trust the exact
+  // signed Firebase UID and private machine claim, not mailbox verification.
+  if(claims.sub!==uid||claims.aud!==c.projectId||claims.iss!=='https://securetoken.google.com/'+c.projectId||claims.firebase?.sign_in_provider!=='password'||claims.tl1_machine!==true||claims.email!==email||!(claims.exp>Date.now()/1000+60))throw Error('SERVICO_INDISPONIVEL');
+  const next=d.refresh_token;
+  if(next!==undefined&&next!==refresh){
+   if(typeof next!=='string'||!/^\S{16,20000}$/.test(next)||props.getProperty(secret)!==refresh)throw Error('SERVICO_INDISPONIVEL');
+   props.setProperty(secret,next);
+  }
+  return d.id_token;
+ }finally{if(lock)lock.releaseLock()}
 }
 function publicDriveGate_(c,token,cls,act,topic){
  const who=identify_(c,token),p=portal_(c,token);
@@ -105,7 +117,8 @@ function scorePublicPeer(token,cls,act,topic,grade,note){
  }catch(e){return publicDriveMessage_(e)}
 }
 function preparePublicPeerAccess_(c,token,cls,act,plan){
- const service=publicDriveToken_(c);
+ // preparePeerAccess holds the same script lock across the certification batch.
+ const service=publicDriveToken_(c,true);
  const sig=p=>key_(JSON.stringify({items:p.items,deadline:p.a.peerDeadline,revision:p.rosterRevision,generation:p.s.generation,prepared:p.s.preparedAt}));
  const signature=sig(plan);
  const props=PropertiesService.getScriptProperties(),jobKey='TL1_PUBLIC_PEER_'+key_([c.term,cls,act].join('|'));

@@ -9,15 +9,16 @@ const hash='a'.repeat(64), stamp='2026-12-16T00:00:00.000Z';
 const root=['portalV2Classes',cls,'presentationActivities',act].join('/');
 const submission=root+'/submissions/'+topic, score=root+'/peerScores/peer/items/'+topic;
 function harness(){
- const docs=new Map(), writes=[], state={failure:null,hash,network:false,enabled:true};
+ const docs=new Map(), writes=[], rotations=[], state={failure:null,hash,network:false,enabled:true,secret:'synthetic-initial-refresh'};
+ const cfg={classIds:[cls],projectId:'demo-tl1-public-drive'};
  const future=new Date(Date.now()+6e5).toISOString();
  docs.set(root,{published:true,kind:'delivery',format:'pdf',mode:'individual',peerReviewCount:1,deadline:future,peerDeadline:future});
  docs.set(root+'/claims/student',{topicId:topic});
  docs.set(root+'/reservations/'+topic,{status:'active',owner:'student'});
  docs.set(root+'/peerState/current',{phase:'open',accessVerified:true});
  docs.set(root+'/peerAssignments/peer',{targets:[topic],ownTopic:'t2'});
- const apis=runInNewContext(code+"\n;({previewPublicDrive,registerPublicDrive,readPublicPeerPdf,scorePublicPeer})",{
-  config_:()=>({classIds:[cls]}),
+ const apis=runInNewContext(code+"\n;({previewPublicDrive,registerPublicDrive,readPublicPeerPdf,scorePublicPeer,refresh:publicDriveToken_})",{
+  config_:()=>cfg,
   identify_:(_c,t)=>{if(!['student','peer','unrelated'].includes(t))throw Error('Denied');return {uid:t}},
   portal_:()=>({publicDrivePdfEnabled:state.enabled,presentationsEnabled:true,peerDeliveryEnabled:true,peerPrivateViewerEnabled:true}),
   student_:(_c,_t,who)=>{if(who.uid==='unrelated')throw Error('Denied')},validKey:x=>typeof x==='string'&&x.length>0,
@@ -40,11 +41,16 @@ function harness(){
    }
    if(state.network)throw Error('Response lost');
   },
-  PropertiesService:{getScriptProperties:()=>({getProperty:()=> 'synthetic'})},
-  UrlFetchApp:{fetch:()=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify({user_id:'tl1-public-drive-service-v1',id_token:'a.b.c'})})},
-  Utilities:{newBlob:()=>({getDataAsString:()=>JSON.stringify({sub:'tl1-public-drive-service-v1',exp:Date.now()/1000+120,iss:'https://securetoken.google.com/undefined',firebase:{sign_in_provider:'custom'},tl1_public_drive_service:true})}),base64Encode:()=> 'JVBERi0=',base64DecodeWebSafe:()=>[]}
+  LockService:{getScriptLock:()=>({tryLock:()=>state.busy!==true,releaseLock:()=>{}})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:()=>state.secret,setProperty:(_k,v)=>{state.secret=v;rotations.push(v)}})},
+  UrlFetchApp:{fetch:(_url,opts)=>{
+   assert.equal(opts.payload.refresh_token,state.secret);
+   if(state.manualOverride)state.secret=state.manualOverride;
+   return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({user_id:'tl1-public-drive-service-v1',id_token:'a.b.c',refresh_token:state.nextSecret})};
+  }},
+  Utilities:{newBlob:()=>({getDataAsString:()=>JSON.stringify({sub:'tl1-public-drive-service-v1',aud:'demo-tl1-public-drive',exp:Date.now()/1000+120,iss:'https://securetoken.google.com/demo-tl1-public-drive',firebase:{sign_in_provider:state.tokenProvider||'password'},email:state.tokenEmail||'tl1-public-drive-service-v1@example.invalid',email_verified:false,tl1_machine:state.machineClaim!==false})}),base64Encode:()=> 'JVBERi0=',base64DecodeWebSafe:()=>[]}
  });
- return {apis,docs,writes,state};
+ return {apis,docs,writes,state,rotations,cfg};
 }
 test('submission verifies hash again, stamps receipt, and retries idempotently after response loss',()=>{
  const {apis,docs,writes,state}=harness(), args=['student',cls,act,topic,link];
@@ -92,4 +98,30 @@ test('service feature, unauthorized reservation and invalid or expired deadlines
   assert.equal(apis.registerPublicDrive(...args,hash).confirmed,false);
  }
  assert.deepEqual(writes,[]);
+});
+
+test('refresh rotates only the verified service credential and never clobbers an operator override',()=>{
+ const {apis,state,rotations,cfg}=harness();
+ state.nextSecret='synthetic-replacement-refresh';
+ state.tokenEmail='wrong@example.test';
+ assert.throws(()=>apis.refresh(cfg),/SERVICO_INDISPONIVEL/);
+ assert.deepEqual(rotations,[]);
+ state.tokenEmail=null;
+ state.tokenProvider='google.com';
+ assert.throws(()=>apis.refresh(cfg),/SERVICO_INDISPONIVEL/);
+ state.tokenProvider=null;
+ state.machineClaim=false;
+ assert.throws(()=>apis.refresh(cfg),/SERVICO_INDISPONIVEL/);
+ state.machineClaim=true;
+ state.busy=true;
+ assert.throws(()=>apis.refresh(cfg),/SERVICO_INDISPONIVEL/);
+ assert.deepEqual(rotations,[]);
+ state.busy=false;
+ assert.equal(apis.refresh(cfg),'a.b.c');
+ assert.deepEqual(rotations,['synthetic-replacement-refresh']);
+ state.manualOverride='synthetic-administrator-refresh';
+ state.nextSecret='synthetic-obsolete-refresh';
+ assert.throws(()=>apis.refresh(cfg),/SERVICO_INDISPONIVEL/);
+ assert.equal(state.secret,'synthetic-administrator-refresh');
+ assert.deepEqual(rotations,['synthetic-replacement-refresh']);
 });

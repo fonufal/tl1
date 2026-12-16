@@ -355,6 +355,17 @@ function resetPeerAccess(token,cls,act){
  try{
   const c=config_(),who=identify_(c,token),p=portal_(c,token);admin_(c,token,who);
   if(p.peerDeliveryEnabled!==true||!c.classIds.includes(cls)||!validKey(act))throw Error('Closed');
+  const resetRoot=['portalV2Classes',cls,'presentationActivities',act];
+  const resetSubmissions=list_(c,token,[...resetRoot,'submissions']);
+  if(resetSubmissions.some(x=>x.destination==='drive-public')&&!resetSubmissions.some(x=>x.destination==='drive')){
+   const s=get_(c,token,[...resetRoot,'peerState','current']);
+   if(s?.phase!=='resetting'||s.openedAt)throw Error('State changed');
+   const receipt=write_(c,[...resetRoot,'peerAccessReceipts','current'],{kind:'reset',generation:s.generation},'verifiedAt');
+   receipt.update.fields.preparedAt={timestampValue:s.preparedAt};
+   receipt.update.fields.resetAt={timestampValue:s.resetAt};
+   if(!commit_(c,publicDriveToken_(c),[receipt]).commitTime)throw Error('No receipt');
+   return {confirmed:true,receiptOnly:true,message:'Distribuição conferida. Volte ao painel e finalize a recomposição.'};
+  }
   const owner=aclToken_(c),lock=LockService.getScriptLock();if(!lock.tryLock(1000))throw Error('Busy');
   try{
    const root=['portalV2Classes',cls,'presentationActivities',act],statePath=[...root,'peerState','current'],s=get_(c,token,statePath);

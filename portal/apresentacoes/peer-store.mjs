@@ -137,7 +137,7 @@ const sameStamp=(a,b)=>!!b&&!!a?.isEqual?.(b);
 function receiptReady(r,s,act,rosterRevision,kind){
  if(!r||!s||r.kind!==kind||r.generation!==s.generation||!sameStamp(r.preparedAt,s.preparedAt)||!r.verifiedAt?.toMillis||Date.now()>=r.verifiedAt.toMillis()+600000)return false;
  if(kind==='reset')return s.phase==='resetting'&&!s.openedAt&&sameStamp(r.resetAt,s.resetAt);
- return s.phase==='prepared'&&act?.published===true&&act.locked===true&&r.deliveryMode==='private-viewer'&&sameStamp(r.deadline,act.peerDeadline)&&r.rosterRevision===rosterRevision&&Date.now()<act.peerDeadline.toMillis();
+ return s.phase==='prepared'&&act?.published===true&&act.locked===true&&['private-viewer','public-drive-verified'].includes(r.deliveryMode)&&sameStamp(r.deadline,act.peerDeadline)&&r.rosterRevision===rosterRevision&&Date.now()<act.peerDeadline.toMillis();
 }
 export async function peerReceiptStatus(c,a){
  await gate(c,true);

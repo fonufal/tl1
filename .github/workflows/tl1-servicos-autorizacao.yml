@@ -1,7 +1,7 @@
 name: TL1 — autorização dos serviços privados
 on:
   push:
-    branches: [fix/tl1-servicos-autorizacao]
+    branches: [fix/tl1-servicos-autorizacao, feat/tl1-entrega-drive-integridade]
 
 permissions:
   contents: read

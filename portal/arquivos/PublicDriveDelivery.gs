@@ -106,20 +106,32 @@ function scorePublicPeer(token,cls,act,topic,grade,note){
 }
 function preparePublicPeerAccess_(c,token,cls,act,plan){
  const service=publicDriveToken_(c);
- const signature=key_(JSON.stringify({items:plan.items,deadline:plan.a.peerDeadline,revision:plan.rosterRevision,generation:plan.s.generation,prepared:plan.s.preparedAt}));
+ const sig=p=>key_(JSON.stringify({items:p.items,deadline:p.a.peerDeadline,revision:p.rosterRevision,generation:p.s.generation,prepared:p.s.preparedAt}));
+ const signature=sig(plan);
+ const props=PropertiesService.getScriptProperties(),jobKey='TL1_PUBLIC_PEER_'+key_([c.term,cls,act].join('|'));
+ const prior=JSON.parse(props.getProperty(jobKey)||'null');
+ const job=prior?.signature===signature&&prior.expires>Date.now()&&Number.isInteger(prior.cursor)&&prior.cursor>=0&&prior.cursor<=plan.items.length?prior:{signature,cursor:0,expires:Date.now()+15*60*1000};
  const seen=new Set();
  for(const item of plan.items){
   if(item.destination==='drive-public'){
-   const r=publicDriveReceipt_(item.link,item,true).receipt;
-   if(seen.has(r.fileId))throw Error('LINK_INVALIDO');
-   seen.add(r.fileId);
+   if(seen.has(item.fileId)||drivePdfLink_(item.link).id!==item.fileId)throw Error('LINK_INVALIDO');
+   seen.add(item.fileId);
   }else if(item.destination!=='external'||item.format!=='link'||!/^https:\/\/[A-Za-z0-9.-]+\.[A-Za-z0-9-]+\/[^ ]*$/.test(item.link)||/^https:\/\/(drive\.google\.com|docs\.google\.com)\//.test(item.link))throw Error('INVALID');
  }
- const check=peerAccessPlan_(c,token,cls,act);
- if(key_(JSON.stringify({items:check.items,deadline:check.a.peerDeadline,revision:check.rosterRevision,generation:check.s.generation,prepared:check.s.preparedAt}))!==signature)throw Error('INVALID');
- const receipt=write_(c,[...plan.root,'peerAccessReceipts','current'],{generation:plan.s.generation,rosterRevision:plan.rosterRevision,signature,kind:'open',deliveryMode:'public-drive-verified'},'verifiedAt');
- receipt.update.fields.deadline={timestampValue:plan.a.peerDeadline};
- receipt.update.fields.preparedAt={timestampValue:plan.s.preparedAt};
- if(!commit_(c,service,[receipt]).commitTime)throw Error('SERVICO_INDISPONIVEL');
- return {confirmed:true,receiptOnly:true,message:'PDFs conferidos. Volte ao painel e abra as avaliações.'};
+ try{
+  const end=Math.min(job.cursor+6,plan.items.length);
+  for(let i=job.cursor;i<end;i++){
+   const item=plan.items[i];
+   if(item.destination==='drive-public')publicDriveReceipt_(item.link,item);
+   job.cursor=i+1;
+  }
+  if(job.cursor<plan.items.length){props.setProperty(jobKey,JSON.stringify(job));return {confirmed:false,more:true,message:job.cursor+' / '+plan.items.length+' trabalhos conferidos.'}}
+  if(Date.now()>=job.expires||sig(peerAccessPlan_(c,token,cls,act))!==signature)throw Error('INVALID');
+  const receipt=write_(c,[...plan.root,'peerAccessReceipts','current'],{generation:plan.s.generation,rosterRevision:plan.rosterRevision,signature,kind:'open',deliveryMode:'public-drive-verified'},'verifiedAt');
+  receipt.update.fields.deadline={timestampValue:plan.a.peerDeadline};
+  receipt.update.fields.preparedAt={timestampValue:plan.s.preparedAt};
+  if(!commit_(c,service,[receipt]).commitTime)throw Error('SERVICO_INDISPONIVEL');
+  props.deleteProperty(jobKey);
+  return {confirmed:true,receiptOnly:true,message:'PDFs conferidos. Volte ao painel e abra as avaliações.'};
+ }catch(e){props.deleteProperty(jobKey);throw e}
 }

@@ -105,7 +105,7 @@ function write_(c,path,obj,stamp,create=false){
  if(create)w.currentDocument={exists:false};return w;
 }
 function deliveryContext_(c,token,who,p,cls,act,topic){
- if(p.presentationsEnabled!==true||p.directPdfEnabled!==true||!validKey(cls)||!validKey(act)||!validKey(topic))throw Error('Closed');
+ if(p.publicDrivePdfEnabled===true||p.presentationsEnabled!==true||p.directPdfEnabled!==true||!validKey(cls)||!validKey(act)||!validKey(topic))throw Error('Closed');
  student_(c,token,who,p,cls);
  const root=['portalV2Classes',cls,'presentationActivities',act],activity=get_(c,token,root),claim=get_(c,token,[...root,'claims',who.uid]),res=get_(c,token,[...root,'reservations',topic]);
  if(!activity||activity.published!==true||activity.kind!=='delivery'||!['pdf','both'].includes(activity.format)||claim?.topicId!==topic||res?.status!=='active')throw Error('Denied');
@@ -205,12 +205,14 @@ function doGet(){return HtmlService.createHtmlOutput('<p>Volte ao Portal TL1.</p
 function doPost(e){
  try{const c=config_(),form=e?.parameter||{},who=identify_(c,form.token),p=portal_(c,form.token);
   if(form.action==='course'){admin_(c,form.token,who);if(p.courseVerifyEnabled!==true)throw Error('Closed')}
-  else if(form.action==='delivery')deliveryContext_(c,form.token,who,p,form.classId,form.activityId,form.topicId);
+  else if(form.action==='public-delivery')publicDriveGate_(c,form.token,form.classId,form.activityId,form.topicId);
+   else if(form.action==='public-peer-view'||form.action==='public-admin-view')publicPeerContext_(c,form.token,form.classId,form.activityId,form.topicId,form.action==='public-admin-view');
+   else if(form.action==='delivery')deliveryContext_(c,form.token,who,p,form.classId,form.activityId,form.topicId);
   else if(form.action==='peer-view'){peerPdfContext_(c,form.token,who,p,form.classId,form.activityId,form.topicId)}
   else if(form.action==='peer'||form.action==='peer-reset'){admin_(c,form.token,who);if(p.peerDeliveryEnabled!==true)throw Error('Closed');if(form.action==='peer'){if(p.peerPrivateViewerEnabled!==true)throw Error('Closed');peerAccessPlan_(c,form.token,form.classId,form.activityId)}}
   else throw Error('Invalid');
   const t=HtmlService.createTemplateFromFile('Files');t.action=form.action;t.token=form.token;t.classId=form.classId||'';t.activityId=form.activityId||'';t.topicId=form.topicId||'';t.payload=form.payload||'';
-  t.portal=(c.pilot?'https://fonufal.github.io/tl1/_piloto-tl1/':'https://fonufal.github.io/tl1/')+(form.action==='course'?'portal/acesso/#admin':['peer','peer-reset'].includes(form.action)?'portal/apresentacoes/live.html#peer-admin/'+form.classId+'/'+form.activityId:form.action==='peer-view'?'portal/apresentacoes/live.html#peer/'+form.classId+'/'+form.activityId:'portal/apresentacoes/live.html#submit/'+form.classId+'/'+form.activityId);
+  t.portal=(c.pilot?'https://fonufal.github.io/tl1/_piloto-tl1/':'https://fonufal.github.io/tl1/')+(form.action==='course'?'portal/acesso/#admin':['peer','peer-reset'].includes(form.action)?'portal/apresentacoes/live.html#peer-admin/'+form.classId+'/'+form.activityId:form.action==='public-admin-view'?'portal/apresentacoes/live.html#grading/'+form.classId+'/'+form.activityId:['peer-view','public-peer-view'].includes(form.action)?'portal/apresentacoes/live.html#peer/'+form.classId+'/'+form.activityId:'portal/apresentacoes/live.html#submit/'+form.classId+'/'+form.activityId);
   return t.evaluate().setTitle('Arquivos | TL1').addMetaTag('viewport','width=device-width,initial-scale=1');
  }catch(_){return HtmlService.createHtmlOutput('<p>Serviço indisponível. Volte ao Portal TL1.</p>')}
 }
@@ -282,12 +284,18 @@ function peerAccessPlan_(c,token,cls,act){
  if(!reopened&&[...readers.values()].some(x=>x.length!==s.required))throw Error('Unbalanced allocation');
  const rosterRevision=get_(c,token,['portalV2Classes',cls])?.rosterRevision??0;
  if(rosterRevision!==(initialClass?.rosterRevision??0))throw Error('Roster changed');
- return {root,a,s,rosterRevision,items:[...ownerByTopic].map(([t,u])=>({topic:t,uid:u,owner:roster.get(u)||previousMembers.get(u),activeAuthor:roster.has(u),link:submissionMap.get(t).link,destination:submissionMap.get(t).destination,format:submissionMap.get(t).format,reviewers:(roster.has(u)?readers.get(t):[]).sort((a,b)=>a.uid.localeCompare(b.uid))})).sort((a,b)=>a.topic.localeCompare(b.topic))};
+ return {root,a,s,rosterRevision,items:[...ownerByTopic].map(([t,u])=>({topic:t,uid:u,owner:roster.get(u)||previousMembers.get(u),activeAuthor:roster.has(u),link:submissionMap.get(t).link,destination:submissionMap.get(t).destination,format:submissionMap.get(t).format,fileId:submissionMap.get(t).fileId||'',sha256:submissionMap.get(t).sha256||'',reviewers:(roster.has(u)?readers.get(t):[]).sort((a,b)=>a.uid.localeCompare(b.uid))})).sort((a,b)=>a.topic.localeCompare(b.topic))};
 }
 function preparePeerAccess(token,cls,act,confirmExternal){
  try{
   const c=config_(),who=identify_(c,token),p=portal_(c,token);admin_(c,token,who);
   if(p.peerDeliveryEnabled!==true||p.presentationsEnabled!==true||p.peerPrivateViewerEnabled!==true||confirmExternal!==true)throw Error('Closed');
+  const initial=peerAccessPlan_(c,token,cls,act);
+  if(initial.items.some(i=>i.destination==='drive-public')){
+   if(initial.items.some(i=>i.destination==='drive'))throw Error('Mixed legacy activity requires teacher review');
+   const lock=LockService.getScriptLock();if(!lock.tryLock(1000))throw Error('Busy');
+   try{return preparePublicPeerAccess_(c,token,cls,act,initial)}finally{lock.releaseLock()}
+  }
   const owner=aclToken_(c),lock=LockService.getScriptLock();if(!lock.tryLock(1000))throw Error('Busy');
   try{
    const plan=peerAccessPlan_(c,token,cls,act);

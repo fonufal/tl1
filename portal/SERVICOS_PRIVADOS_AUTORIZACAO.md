@@ -14,5 +14,6 @@ Com as dependências Firebase do repositório e o Firestore Emulator local (proj
 node --test portal/frequencia/qr-auth.test.mjs
 node --test --test-concurrency=1 portal/frequencia/qr-rules.test.mjs portal/frequencia/firestore.test.mjs
 node portal/tests/file-service.rules.test.mjs
+node --test portal/tests/services-auth-emulator.test.mjs # requer também o Auth Emulator local
 ```
-Os testes de regras usam identidades e dados sintéticos; não certificam o consentimento Google nem a cadeia com tokens reais do Apps Script.
+O ensaio Auth + Firestore local obtém ID tokens do Auth Emulator, via bootstrap e renovação com identidades sintéticas distintas, e verifica o REST do Firestore para pares atômicos, acesso ao diário, negações cruzadas e revogação eficaz. O CI focado executa somente essas suítes e não implanta. O teste não certifica consentimento Google, emissão por um administrador real nem a cadeia operacional do Apps Script.

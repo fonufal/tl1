@@ -74,7 +74,7 @@ function makeChallenge(mode){
  if(mode==='compare'){
    const validPairs=(window.TL1_COMPARISONS||[]).filter(p=>byId[p[0]]&&byId[p[1]]&&readings[p[0]]&&readings[p[1]]);
    const pairs=validPairs.filter(p=>allowed.includes(byId[p[0]].unit)&&allowed.includes(byId[p[1]].unit));
-   const pair=choose(pairs.length?pairs:validPairs);
+   const pair=choose(pairs);
    if(pair){
      const a=byId[pair[0]], b=byId[pair[1]];
      return {id:a.id,readingIds:[a.id,b.id],title:`${a.title} × ${b.title}`,unit:a.unit===b.unit?a.unit:'all',mode,prompt:'Compare os dois conceitos. Indique o critério da comparação e explique a relação entre eles.',essential:[a.definition,b.definition,'A relação entre os conceitos precisa ficar explícita.'],error:`${a.error} Também considere: ${b.error.toLowerCase()}`,example:`${a.example} / ${b.example}`,connections:[a.id,b.id,...a.connections.slice(0,2),...b.connections.slice(0,2)],source:`${a.source} · ${b.source}`};
@@ -88,16 +88,16 @@ function makeChallenge(mode){
    mode='explique';
  }
  if(mode==='exemplo')return {...c,mode,prompt:`Apresente um exemplo de “${c.title}” e explique o que, no exemplo, corresponde ao conceito.`};
- if(mode==='problema')return {...c,mode,title:'Afirmação problemática',prompt:`“${c.error.replace(/[.]$/,'')}.” Explique o problema dessa afirmação.`,essential:[c.definition,...c.essential]};
+ if(mode==='problema')return {...c,mode,title:'Afirmação problemática',prompt:`Explique por que seria inadequado: ${c.error.replace(/[.]$/,'')}. Apresente uma justificativa e um exemplo distinto.`,essential:[c.definition,...c.essential]};
  if(mode==='autor'){
    return {...c,mode,title:'Autor, tradição ou domínio',prompt:`A que autor, tradição ou domínio se associa esta formulação? “${c.definition}”`,essential:[`Associação principal: ${c.author||unitName(c.unit)}.`,...c.essential]};
  }
- if(mode==='tempo'){
+ if(mode==='tempo'&&allowed.length===units.length){
    const picks=['sistema','competencia','uso'].filter(id=>byId[id]&&readings[id]);
    const first=byId[picks[0]];
    return {...first,id:first.id,readingIds:picks,unit:'all',title:picks.map(id=>byId[id].title).join(' · '),mode,prompt:'Situe esses conceitos em seus contextos históricos e explique uma mudança de foco entre as perspectivas que representam.',essential:['Sistema linguístico: estruturalismo saussureano e início do século XX.','Competência linguística: programa gerativista consolidado a partir da segunda metade do século XX.','Estrutura e uso: tradições funcionalistas desenvolvidas em diferentes vertentes ao longo do século XX.'],example:'Uma resposta pode contrastar o estudo da língua como sistema relacional, o conhecimento linguístico do falante e a explicação da estrutura em relação ao uso.',connections:picks,source:picks.map(id=>byId[id].source).join(' · ')};
  }
- return {...c,mode:'explique',prompt:`Explique “${c.title}” com suas próprias palavras e relacione o conceito ao quadro teórico em que ele aparece.`};
+ return {...c,mode:'explique',prompt:c.oralPrompt||`Explique “${c.title}” com suas próprias palavras e relacione o conceito ao quadro teórico em que ele aparece.`};
 }
 function readingHTML(ch,seconds){
  const mins=Math.round(seconds/60);
@@ -120,7 +120,7 @@ function readingHTML(ch,seconds){
    const title=ids.length>1?concept.title:'Síntese de leitura';
    return `<section class="source-excerpt"><h3>${title}</h3><p class="reading-kind">Síntese didática baseada nas fontes indicadas</p>${chosen.map(b=>`<div class="synthesis"><p>${b.p}</p></div>`).join('')}<cite><strong>Base acadêmica:</strong> ${sources.join(' · ')}</cite></section>`;
  });
- $('#reading-length').textContent=`Material para cerca de ${mins} ${mins===1?'minuto':'minutos'}`;
+ $('#reading-length').textContent=`Tempo de leitura escolhido: ${mins} ${mins===1?'minuto':'minutos'}`;
  $('#reading-words').textContent=`${words} palavras`;
  return sections.join('');
 }

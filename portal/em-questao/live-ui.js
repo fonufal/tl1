@@ -16,7 +16,12 @@ const actions=(...x)=>'<div class="eq-actions">'+x.join('')+'</div>';
 const selectedClass=()=>ctx?.classes.find(x=>x.id===cid);
 const isActiveClass=x=>x?.active!==false&&(!x?.status||x.status==='active');
 const canProject=()=>ctx?.admin||selectedClass()?.canProject===true||selectedClass()?.role==='projector';
-const quizEnabled=()=>ctx?.config?.quizEnabled===true;
+const quizEnabled=()=>ctx?.config?.enabled===true&&ctx.config.quizEnabled===true;
+// A confirmed faculty workspace can prepare private drafts independently of the classroom module.
+const prepareEnabled=()=>ctx?.admin===true&&(quizEnabled()||(ctx.config?.facultyWorkspaceEnabled===true&&ctx.config?.pilotOnly===false));
+const preparationRoute=r=>['admin','bank','builder','import'].includes(r);
+const routeAllowed=r=>r==='mine'||quizEnabled()||(prepareEnabled()&&preparationRoute(r));
+let bankUnit='',bankBlock='';
 const canMonitor=()=>!ctx?.admin&&ctx?.config?.quizMonitorEnabled===true&&selectedClass()?.role==='monitor'&&selectedClass()?.scopes?.includes('quiz')&&isActiveClass(selectedClass());
 const canAnswer=()=>Boolean(ctx&&!ctx.admin&&ctx.activeClassId===cid&&selectedClass()?.role==='student');
 const ts=x=>x?.toMillis?.()??0;
@@ -134,6 +139,10 @@ function monitor(){
  on('monitor-close',()=>{if(confirm('Encerrar a coleta de respostas desta etapa?'))work(()=>fb.monitorAction(cid,v,'close'))});
 }
 function admin(){
+ if(!quizEnabled()){
+  show(head('ÁREA DOCENTE','PREPARAÇÃO')+'<div class="eq-grid"><div><h2>Banco privado de atividades</h2><p>Prepare e organize os blocos por aula, sem abrir sessões. O módulo ao vivo não está habilitado.</p></div><div class="eq-rule"><h2>Preparar atividade</h2>'+actions(link('bank','Banco'),link('builder','Montar'),link('import','Importar JSON'))+'<p class="eq-note">Importação e edição geram rascunhos privados. Aplicação, projeção e aprovação em sala permanecem indisponíveis.</p></div></div>');
+  return;
+ }
  const v=live;let controls='';
  if(synced&&v){
   if(v.phase==='lobby')controls=actions(button('next','Abrir primeira etapa ↗',true),button('finish','Encerrar sessão'));
@@ -146,17 +155,46 @@ function admin(){
  show(head('ÁREA DOCENTE','CONTROLE')+'<div class="eq-grid"><div>'+classChooser()+'<h2>'+e(v?.title||'Sessão da turma')+'</h2><p>'+e(synced?({lobby:'Aguardando a turma',question:'Respostas abertas',closed:'Respostas encerradas',result:'Apuração disponível',finalizing:'Concluindo sessão',ended:'Sessão concluída'}[v?.phase]||'Nenhuma sessão ativa'):'Sem confirmação do servidor')+'</p><p id="teacher-counts">'+(counts?e(counts.answered)+' respostas / '+e(counts.participants)+' participantes':'')+'</p>'+(v?.phase==='question'?phaseLine(v)+timer():'')+(v?.phase==='result'?bars(v):'')+controls+'</div><div class="eq-rule"><h2>Preparar atividade</h2>'+actions(link('bank','Banco'),link('builder','Montar'),link('import','Importar JSON'))+'<h2>Operação em sala</h2>'+actions(link('project','Projeção'),link('history','Histórico'))+(ready?actions(link('activate','Ativar nesta turma')):'')+'</div></div>');
  chooseClassBindings();drawClock();on('next',()=>work(()=>fb.next(cid,v)));on('close',()=>work(()=>fb.close(cid,v)));on('extend',()=>work(()=>fb.extend(cid,v.runId,v.stepId)));on('finish',()=>work(()=>fb.finish(cid,v)));
 }
-async function loadBank(){bank=await fb.listActivities();bank.sort((a,b)=>ts(b.createdAt)-ts(a.createdAt))}
+async function loadBank(){
+ const actor=ctx?.uid, generation=authVersion;
+ if(!prepareEnabled())return;
+ const rows=await fb.listActivities();
+ if(actor!==ctx?.uid||generation!==authVersion||!prepareEnabled())return;
+ bank=rows;
+}
+const bankBlockInfo=row=>{
+ const p=row.package||{},title=String(p.title||''),unit=String(p.unit||'');
+ const t=title.match(/^Aula (\d{2}) · Bloco ([A-Z]) — /),u=unit.match(/^Aula (\d{2}) — /);
+ return t&&u&&t[1]===u[1]?{unit:t[1],block:t[2],label:unit}:{unit:'legacy',block:'',label:'Acervo anterior / sem bloco'};
+};
+const bankSort=(a,b)=>{
+ const x=bankBlockInfo(a),y=bankBlockInfo(b);
+ return x.unit.localeCompare(y.unit,'pt-BR',{numeric:true})||x.block.localeCompare(y.block,'pt-BR')||
+ String(a.package?.title||'').localeCompare(String(b.package?.title||''),'pt-BR')||ts(b.createdAt)-ts(a.createdAt);
+};
 function draftFrom(row){
  editor={pkg:structuredClone(row?.package||empty()),seconds:row?.defaultSeconds??90,scope:row?.scope||'TODAS',previous:row?.id||null,question:null};
 }
 function bankPage(activate=false){
- const view=activate?bank.filter(b=>b.status==='approved'&&(b.scope==='TODAS'||b.scope===cid)):bank;
- show(head('ÁREA DOCENTE',activate?'ATIVAR':'BANCO')+'<div class="eq-grid"><div>'+classChooser()+'<h2>'+(activate?'Turma que está em sala':'Banco privado permanente')+'</h2>'+(!view.length?'<p>Nenhuma atividade disponível.</p>':'<div class="eq-list">'+view.map((x,i)=>'<div><div><strong>'+e(x.package?.title)+'</strong><small>v'+e(x.version||1)+' · '+e(x.status==='approved'?'Aprovada':'Rascunho')+' · '+e(x.scope)+'</small></div><div>'+button('use-'+i,activate?'Ativar ↗':'Revisar')+(!activate&&x.status==='draft'?button('approve-'+i,'Aprovar'):'')+'</div></div>').join('')+'</div>')+'</div><div class="eq-rule"><p>'+(activate?'Confirme a turma antes de abrir. A atividade é aplicada presencialmente.':'Toda revisão gera uma versão independente, em rascunho. Uma sessão guarda a versão escolhida.')+'</p>'+actions(link('admin','Voltar'),...(!activate?[button('new','Montar atividade',true),link('import','Importar JSON')]:[]))+'</div></div>');
+ if(!prepareEnabled()||(activate&&!quizEnabled()))return;
+ const candidates=(activate?bank.filter(b=>b.status==='approved'&&(b.scope==='TODAS'||b.scope===cid)):bank).slice().sort(bankSort);
+ const entries=new Map();
+ for(const row of candidates){const x=bankBlockInfo(row);if(!entries.has(x.unit))entries.set(x.unit,x.label)}
+ if(bankUnit&&!entries.has(bankUnit)){bankUnit='';bankBlock=''}
+ const blocks=[...new Set(candidates.filter(row=>bankBlockInfo(row).unit===bankUnit).map(row=>bankBlockInfo(row).block).filter(Boolean))].sort();
+ if(bankBlock&&!blocks.includes(bankBlock))bankBlock='';
+ const unitSelect='<label class="eq-field"><span>Aula</span><select id="bank-unit">'+escOptions([['',activate?'Escolha uma aula':'Todas as aulas'],...entries],bankUnit)+'</select></label>';
+ const blockSelect=blocks.length?'<label class="eq-field"><span>Bloco</span><select id="bank-block">'+escOptions([['','Todos os blocos'],...blocks.map(b=>[b,'Bloco '+b])],bankBlock)+'</select></label>':'';
+ const view=candidates.filter(b=>(!activate||bankUnit)&&(!bankUnit||bankBlockInfo(b).unit===bankUnit)&&(!bankBlock||bankBlockInfo(b).block===bankBlock));
+ const emptyText=activate&&!bankUnit?'Escolha a aula antes de ativar um bloco.':'Nenhuma atividade correspondente.';
+ const allowApproval=quizEnabled()&&!activate;
+ show(head('ÁREA DOCENTE',activate?'ATIVAR':'BANCO')+'<div class="eq-grid"><div>'+(quizEnabled()?classChooser():'')+'<h2>'+(activate?'Turma que está em sala':'Banco privado permanente')+'</h2>'+unitSelect+blockSelect+(!view.length?'<p>'+e(emptyText)+'</p>':'<div class="eq-list">'+view.map((x,i)=>'<div><div><strong>'+e(x.package?.title)+'</strong><small>'+e(x.package?.unit)+' · v'+e(x.version||1)+' · '+e(x.status==='approved'?'Aprovada':'Rascunho')+' · '+e(x.scope)+'</small><small>'+e(x.package?.source)+'</small></div><div>'+button('use-'+i,activate?'Ativar ↗':'Revisar')+(allowApproval&&x.status==='draft'?button('approve-'+i,'Aprovar'):'')+'</div></div>').join('')+'</div>')+'</div><div class="eq-rule"><p>'+(activate?'Confirme a aula, o bloco e a turma antes de abrir. A atividade é aplicada presencialmente.':quizEnabled()?'Toda revisão gera uma versão independente, em rascunho. Uma sessão guarda a versão escolhida.':'Modo docente privado: nenhuma sessão será aberta. Aprovação e ativação estão indisponíveis.')+'</p>'+actions(link('admin','Voltar'),...(!activate?[button('new','Montar atividade',true),link('import','Importar JSON')]:[]))+'</div></div>');
  chooseClassBindings();
+ document.getElementById('bank-unit')?.addEventListener('change',ev=>{bankUnit=ev.target.value;bankBlock='';bankPage(activate)});
+ document.getElementById('bank-block')?.addEventListener('change',ev=>{bankBlock=ev.target.value;bankPage(activate)});
  for(const [i,x] of view.entries()){
-  on('use-'+i,()=>activate?work(async()=>{if(!synced||!isActiveClass(selectedClass()))throw Error('Aguardando confirmação de uma turma ativa.');const c=cid;await fb.activate(c,x.id);if(c===cid)setRoute('admin')}):(draftFrom(x),setRoute('builder')));
-  on('approve-'+i,()=>work(async()=>{if(!confirm('Aprovar a versão indicada para aplicação em sala?'))return;await fb.approveDraft(x.id);await loadBank();msg('Versão aprovada. A atividade ainda não foi ativada.')}));
+  on('use-'+i,()=>activate?work(async()=>{if(!quizEnabled()||!synced||!isActiveClass(selectedClass())||!bankUnit||bankBlockInfo(x).unit!==bankUnit)throw Error('Aguardando confirmação de uma aula e turma ativas.');const c=cid;await fb.activate(c,x.id);if(c===cid)setRoute('admin')}):(draftFrom(x),setRoute('builder')));
+  if(allowApproval)on('approve-'+i,()=>work(async()=>{if(!quizEnabled()||!confirm('Aprovar a versão indicada para aplicação em sala?'))return;await fb.approveDraft(x.id);await loadBank();msg('Versão aprovada. A atividade ainda não foi ativada.')}));
  }
  on('new',()=>{draftFrom(null);setRoute('builder')});
 }
@@ -245,10 +283,10 @@ function mine(){
 function render(){
  const r=route();
  if(r==='builder'&&editor&&document.forms.metadata)preserveEditor();
- nav.innerHTML=ctx?([['student','Estudante'],['mine','Meus resultados'],...(ctx.admin?[['admin','Professor']]:[]),...(canMonitor()?[['monitor','Monitoria']]:[]),...(canProject()?[['project','Projeção']]:[])].map(([n,l])=>'<a href="#'+n+'"'+(r===n?' aria-current="page"':'')+'>'+l+'</a>').join('')+'<button type="button" class="secondary" id="logout">Sair</button>'):'';
+ nav.innerHTML=ctx?([...(quizEnabled()?[['student','Estudante']]:[]),['mine','Meus resultados'],...(prepareEnabled()?[['admin','Professor']]:[]),...(quizEnabled()&&canMonitor()?[['monitor','Monitoria']]:[]),...(quizEnabled()&&canProject()?[['project','Projeção']]:[])].map(([n,l])=>'<a href="#'+n+'"'+(r===n?' aria-current="page"':'')+'>'+l+'</a>').join('')+'<button type="button" class="secondary" id="logout">Sair</button>'):'';
  on('logout',async()=>{if(signingOut)return;signingOut=true;resetPrivateState();msg('Encerrando a sessão…');try{await fb.logout()}catch{msg('Não foi possível confirmar a saída. Entre novamente para usar o portal.')}finally{signingOut=false;render()}});
  if(!ctx){landing();return}
- if(r!=='mine'&&!quizEnabled()){show(head('EM QUESTÃO','EM QUESTÃO')+'<p>O módulo ao vivo não está habilitado.</p>'+actions(link('mine','Meus resultados')));return}
+ if(!routeAllowed(r)){show(head('EM QUESTÃO','EM QUESTÃO')+'<p>O módulo ao vivo não está habilitado.</p>'+actions(prepareEnabled()?link('admin','Professor'):link('mine','Meus resultados')));return}
  if(r==='project'){
   if(!canProject()){show(head('EM QUESTÃO','ACESSO RESTRITO')+'<p>A projeção exige autorização para a turma.</p>');return}
   project();
@@ -265,9 +303,9 @@ async function onRoute(){
  const id=++routeLoad,r=route(), c=cid;
  if(r!=='mine')detail=null;
  if(!r.startsWith('report/'))report=null;
- render();if(!ctx||!cid||(r!=='mine'&&!quizEnabled()))return;
+ render();if(!ctx||!routeAllowed(r)||(!cid&&!(prepareEnabled()&&preparationRoute(r))))return;
  try{
-  if(['bank','activate'].includes(r)&&ctx.admin){await loadBank()}
+  if(['bank','activate'].includes(r)&&prepareEnabled()){await loadBank()}
   if(r==='history'&&ctx.admin){const out=await fb.listRuns(c);if(id===routeLoad)listing=out.sort((a,b)=>ts(b.completedAt)-ts(a.completedAt))}
   if(r.startsWith('report/')&&ctx.admin){const runId=decodeURIComponent(r.slice(7));if(!/^[a-zA-Z0-9_-]{1,150}$/.test(runId))throw Error('Relatório inválido.');const out=await fb.report(c,runId);if(id===routeLoad)report={...out,id:runId}}
   if(r==='mine'&&!ctx.admin){const groups=await Promise.all(ctx.classes.filter(x=>['student','historical'].includes(x.role)).map(async x=>(await fb.history(x.id,'quiz')).map(row=>({...row,classId:x.id}))));if(id===routeLoad)history=groups.flat().sort((a,b)=>ts(b.completedAt)-ts(a.completedAt))}
@@ -277,7 +315,7 @@ async function onRoute(){
 let authVersion=0;
 function resetPrivateState(){
  const token=++authVersion;routeLoad++;workGeneration++;waiting=false;stage.removeAttribute('aria-busy');
- ctx=null;cid='';bank=[];editor=null;report=null;detail=null;history=[];listing=[];subscribe();
+ ctx=null;cid='';bank=[];bankUnit='';bankBlock='';editor=null;report=null;detail=null;history=[];listing=[];subscribe();
  return token;
 }
 fb.watchAuth(async user=>{
@@ -291,7 +329,7 @@ addEventListener('offline',()=>{
  scopeVersion++;ownVersion++;refreshId++;workGeneration++;waiting=false;stage.removeAttribute('aria-busy');ownKey='';stageId='';synced=false;live=null;listening=false;counts=null;joined=false;stored=null;selected=null;confidence='';
  sub?.();sub=null;resetClock();clearTimeout(reconnectTimer);reconnectTimer=null;render();msg('Sem conexão confirmada. Nenhum registro foi declarado concluído.');
 });
-document.addEventListener('fullscreenchange',()=>{if(route()==='project'&&canProject())project()});
+document.addEventListener('fullscreenchange',()=>{if(quizEnabled()&&route()==='project'&&canProject())project()});
 async function refreshControllerClock(v,scope,c){
  const now=performance.now();
  if(clockPending||now<nextClockSample)return;

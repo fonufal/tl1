@@ -26,11 +26,11 @@ const canMonitor=()=>!ctx?.admin&&ctx?.config?.quizMonitorEnabled===true&&select
 const canAnswer=()=>Boolean(ctx&&!ctx.admin&&ctx.activeClassId===cid&&selectedClass()?.role==='student');
 // Deep links identify a teacher-controlled block; the URL is not authorization.
 // No private activity lookup or selection is performed for students.
-const qrBlockRanges=Object.freeze({'01':'ABC','02':'ABCD','03':'ABCDEFG','05':'ABCD','06':'ABC','07':'ABCDE','08':'ABCD','09':'ABCDEF'});
+const qrBlockRanges=Object.freeze({'01':'ABC','02':'ABCD','03':'ABCDEFG','05':'ABCD','06':'ABC','07':'ABCDE','08':'ABCD','09':'ABCDEF','10':'ABC'});
 function requestedQRBlock(){
  const values=new URLSearchParams(location.search).getAll('bloco');
  if(!values.length)return null;
- const m=values.length===1?/^(0[12356789])-([A-G])$/.exec(values[0]):null;
+ const m=values.length===1?/^(0[12356789]|10)-([A-G])$/.exec(values[0]):null;
  return m&&qrBlockRanges[m[1]]?.includes(m[2])?m[1]+'-'+m[2]:'';
 }
 const blockFromLiveTitle=v=>{

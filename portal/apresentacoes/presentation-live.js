@@ -53,9 +53,10 @@ const classLabel=c=>classes().find(x=>x.id===c)?.label??'Turma autorizada';
 const classList=()=>classes().filter(x=>!x.role||['student','admin'].includes(x.role));
 const labels=a=>(a.mode==='group'?'Em grupo':'Individual')+' · '+(a.kind==='oral'?'Apresentação em sala':'Entrega de conteúdo')+(a.date?' · '+a.date.split('-').reverse().join('/'):'');
 function index(rows){return rows.length?'<div class="module-index">'+rows.join('')+'</div>':'<div class="empty">Não há nenhuma atividade prevista no momento.</div>';}
-function row(a,dest,extra=''){return '<div><div><strong>'+esc(a.name)+'</strong><small>'+esc(labels(a))+'</small></div>'+link(dest,'Abrir')+extra+'</div>';}
+function row(a,dest,extra=''){return '<div><div><strong>'+esc(a.name)+'</strong><small>'+esc(labels(a))+(a.published?'':' · RASCUNHO')+'</small></div>'+link(dest,'Abrir')+extra+'</div>';}
 function navSet(){
  if(!ctx){nav.replaceChildren();return;}
+ if(ctx.prepareOnly){nav.innerHTML='<a href="#admin">Professor · preparação</a>';return;}
  const items=[['landing','Apresentações']];
  if(classes().some(x=>historyAccess(x.id)))items.push(['mine','Minhas apresentações']);
  if(ctx.admin)items.push(['admin','Professor']);else if(Object.values(ctx.roles??{}).some(x=>x.activityIds?.length))items.push(['grading','Monitoria']);
@@ -74,6 +75,7 @@ async function render(){
  for(const x of nav.querySelectorAll('a'))if(x.hash.slice(1).split('/')[0]===view)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');
  try{
   if(c&&!validId(c)||a&&a!=='new'&&!validId(a))throw Error('Endereço inválido.');
+  if(ctx.prepareOnly){if(view==='prepare-import'&&ctx.admin)return prepareImport();if(view==='landing'||view==='admin')return await landing(version,true);if(view==='edit'&&ctx.admin&&presentationClasses(ctx).some(x=>x.id===c))return await editor(version,c,a);blocked('Somente os rascunhos docentes estão disponíveis.');return;}
   if(view==='landing')return await landing(version, false);
   if(view==='mine')return await mine(version);
   if(view==='admin'&&ctx.admin)return await landing(version,true);
@@ -83,6 +85,7 @@ async function render(){
   if(view==='topics'&&student(c))return await choose(version,c,a);
   if(view==='submit'&&student(c))return await submission(version,c,a);
   if(view==='peer'&&student(c))return await peerStudent(version,c,a);
+  if(view==='offer-reservations'&&ctx.admin)return offerReservations(version,c,a);
   if(view==='peer-admin'&&ctx.admin)return await peerAdmin(version,c,a);
   if(view==='control'&&ctx.admin)return liveView(version,view,c,a);
   if(view==='project'&&projection(c))return liveView(version,view,c);
@@ -98,26 +101,37 @@ async function render(){
  }catch(e){if(version===epoch)blocked(fail(e));}
 }
 async function landing(v,admin){
- const cs=classList().filter(x=>admin||student(x.id));
+ const cs=ctx.prepareOnly?presentationClasses(ctx):classList().filter(x=>admin||student(x.id));
  const results=await Promise.all(cs.map(async c=>({c,activities:await svc.activities(c.id,{admin})})));
  if(v!==epoch)return;
  const modules=results.map(({c,activities})=>{
   const rows=activities.map(a=>{
-   const extra=admin?link(id(a.kind==='oral'?'control':'grading',c.id,a.id),a.kind==='oral'?'Sessão':'Entregas')+(a.peerReviewCount>0?link(id('peer-admin',c.id,a.id),'Avaliações por pares'):'')+link(id('grading',c.id,a.id),'Reservas'):'';
+   const extra=admin&&!ctx.prepareOnly?link(id(a.kind==='oral'?'control':'grading',c.id,a.id),a.kind==='oral'?'Sessão':'Entregas')+(a.peerReviewCount>0?link(id('peer-admin',c.id,a.id),'Avaliações por pares'):'')+link(id(a.reservationScope==='offer'?'offer-reservations':'grading',c.id,a.id),'Reservas'):'';
    return row(a,id(admin?'edit':'activity',c.id,a.id),extra);
   });
   return '<h2>'+esc(classLabel(c.id))+'</h2>'+index(rows)+(admin||!activities.some(x=>x.kind==='oral')?'':actions(link(id('rate',c.id),'Avaliação ao vivo')));
- }).join('')||'<p>Nenhuma turma ativa.</p>';
- const task=admin?presentationClasses(ctx).slice(0,1).map(x=>link(id('edit',x.id,'new'),'Nova atividade')):[link('mine','Minhas apresentações')];
+ }).join('')||(ctx.prepareOnly?'<p>Nenhuma oferta vigente configurada. A importação de AV1 e AV2 ficará disponível quando as duas turmas ativas forem definidas. Nada será publicado.</p>':'<p>Nenhuma turma ativa.</p>');
+ const task=admin?[...presentationClasses(ctx).slice(0,1).map(x=>link(id('edit',x.id,'new'),'Nova atividade')),...(ctx.prepareOnly?[link('prepare-import','Importar AV1 e AV2 (rascunhos)')]:[])]:[link('mine','Minhas apresentações')];
  set(heading(admin?'ATIVIDADES':'APRESENTAÇÕES',admin?'ÁREA DOCENTE':'ATIVIDADES DA DISCIPLINA')+
-  grid('<h2>'+(admin?'Gerenciar atividades':'Atividades da disciplina')+'</h2><p>Somente atividades publicadas são exibidas aos estudantes.</p>'+actions(...task)+notice,modules));
+  grid('<h2>'+(admin?'Gerenciar atividades':'Atividades da disciplina')+'</h2><p>'+ (ctx.prepareOnly?'PREPARAÇÃO DOCENTE PRIVADA · Nenhum acesso discente. Somente rascunhos; a publicação permanece indisponível.':'Somente atividades publicadas são exibidas aos estudantes.')+'</p>'+actions(...task)+notice,modules));
 }
-async function activeData(v,c,a){
+function prepareImport(){
+ if(presentationClasses(ctx).length!==2){set(heading('IMPORTAR AV1 E AV2','PREPARAÇÃO PRIVADA')+grid('<h2>Aguardando oferta vigente</h2><p>O importador está pronto. Configure duas turmas ativas da oferta no Portal para importar os rascunhos. Nesta situação não é feita nenhuma gravação nem publicação.</p>',actions(link('admin','Voltar'))));return;}
+ set(heading('IMPORTAR AV1 E AV2','PREPARAÇÃO PRIVADA')+grid('<p>Importe o pacote docente selecionado, sem publicar. O catálogo 383 artigos é compartilhado pelas duas turmas; AV2 usa 51 perguntas por turma. Nenhum dado de aluno é importado. Datas permanecem em aberto.</p><form id="prepare-import"><label class="field"><span>Pacote JSON</span><input name="file" type="file" accept=".json,application/json" required></label><button class="primary" type="submit">Criar rascunhos ↗</button></form>'+notice,actions(link('admin','Voltar'))));
+ form('prepare-import',async f=>{const file=f.get('file');if(!file||file.size>1024*1024)throw Error('Pacote inválido.');const bundle=JSON.parse(await file.text());if(!confirm('Criar os dois rascunhos nas duas turmas da oferta vigente, sem publicar?'))return;await svc.importPreparationBundle(bundle);go('admin')});
+}
+async function offerReservations(v,c,a){
+ const [acts,rows]=await Promise.all([svc.activities(c,{ids:[a]}),svc.deliveryRows(c,a)]);if(v!==epoch)return;
+ const x=acts[0];if(x?.reservationScope!=='offer')throw Error('Atividade indisponível.');
+ set(heading('RESERVAS AV1','DOCENTE')+'<p>Para cancelar uma escolha, retire previamente a publicação das duas turmas. A reserva só pode ser cancelada se não houve entrega nem distribuição.</p>'+index(rows.map((r,i)=>'<div><div><strong>'+esc(r.reservation.topic)+'</strong><small>'+esc(r.participants.map(m=>m.name).join(', '))+'</small></div>'+(!x.published&&!x.locked&&!r.submission?button('Cancelar reserva','cancel-offer-'+i):'')+'</div>'))+actions(link('admin','Voltar'))+notice);
+ rows.forEach((r,i)=>bind('cancel-offer-'+i,async()=>{const reason=prompt('Motivo do cancelamento (registro privado)');if(reason){await svc.cancelReservation(c,a,r.reservation.id,reason);render()}}));
+}
+async function activeData(v,c,a,includeCatalog=false){
  const [all,cl]=await Promise.all([svc.activities(c),svc.ownClaim(c,a)]);
  if(v!==epoch)return null;
  const activity=all.find(x=>x.id===a);
  if(!activity)throw Error('Atividade indisponível.');
- const t=activity.commonDelivery?(cl?[{id:cl.topicId,label:'Trabalho individual',position:0}]:[]):await svc.topics(c,a);
+ const t=activity.reservationScope==='offer'&&!includeCatalog?(cl?[await svc.ownTopic(c,a,cl.topicId)].filter(Boolean):[]):activity.commonDelivery?(cl?[{id:cl.topicId,label:'Trabalho individual',position:0}]:[]):await svc.topics(c,a);
  if(v!==epoch)return null;
  return {activity,topics:t.sort((x,y)=>x.position-y.position),claim:cl};
 }
@@ -131,14 +145,14 @@ async function activity(v,c,a){
  if(group)bind('invite',async()=>tell('Código de uso único: '+await svc.createInvite(c,a,t.id)));
 }
 async function choose(v,c,a){
- const d=await activeData(v,c,a);if(!d)return;
+ const d=await activeData(v,c,a,true);if(!d)return;
  if(d.claim){go(id('activity',c,a));return;}
  const x=d.activity;if(x.commonDelivery){go(id('activity',c,a));return;}
  set(heading('TÓPICOS',x.name)+grid('<h2>Selecione seu tópico</h2><p>O tópico ficará indisponível para os demais.</p>'+(x.mode==='group'?'<form id="join"><label class="field"><span>Convite de grupo</span><input name="code" required autocomplete="off"></label><button type="submit" class="secondary">Confirmar participação ↗</button></form>':'')+notice, '<label class="field"><span>Filtrar tópicos</span><input id="search"></label><div id="topics"></div>'+actions(link(id('activity',c,a),'Voltar'))));
  const search=document.querySelector('#search'),rows=document.querySelector('#topics');
  const draw=()=>{
   const q=search.value.trim().toLocaleLowerCase('pt-BR');
-  rows.innerHTML=index(d.topics.filter(t=>t.label.toLocaleLowerCase('pt-BR').includes(q)).map(t=>'<div><div><strong>'+esc(t.label)+'</strong><small>'+(t.taken?'Reservado':'Disponível')+'</small></div>'+button('Reservar','t-'+t.id,false,t.taken)+'</div>'));
+  rows.innerHTML=index(d.topics.filter(t=>[t.label,t.doi,t.year,...(t.authors??[])].filter(Boolean).join(' ').toLocaleLowerCase('pt-BR').includes(q)).map(t=>'<div><div><strong>'+esc(t.label)+'</strong>'+(t.doi?'<small>'+esc((t.authors??[]).join('; '))+' · <a href="'+esc(t.url)+'" target="_blank" rel="noopener noreferrer">Ler artigo ↗</a></small>':'')+'<small>'+(t.taken?'Reservado':'Disponível')+'</small></div>'+button('Reservar','t-'+t.id,false,t.taken)+'</div>'));
   for(const t of d.topics)bind('t-'+t.id,async()=>{
    if(!confirm('Confirmar a reserva de '+t.label+'?')){tell('Reserva não alterada.');return;}
    await svc.reserve(c,a,t.id);go(id('activity',c,a));
@@ -166,7 +180,7 @@ async function submission(v,c,a){
   const pdf=x.format!=='link',external=x.format!=='pdf',canPdf=pdf&&ctx.config?.directPdfEnabled===true&&ctx.config?.filesServiceUrl&&ctx.config?.peerPrivateViewerEnabled===true;
   const intro='<h2>'+esc(x.name)+'</h2><p>'+esc(x.instructions)+'</p><p>Seu trabalho ficará disponível somente aos avaliadores designados durante o prazo. As notas e comentários serão registrados aqui no portal.</p>'+actions(link(id('activity',c,a),'Voltar'));
   const upload=pdf?'<h2>Enviar PDF</h2><p>Envie o PDF diretamente (até 10 MiB). Se estiver no Google Drive ou no Docs, exporte-o como PDF. Não compartilhe o original com os avaliadores.</p>'+actions(button('Enviar PDF ↗','peer-upload',true,!canPdf))+(!canPdf?'<p>O envio privado ainda está indisponível. Procure o docente.</p>':''):'';
-  const links=external?'<h2>Entregar por link</h2><form id="peer-link-delivery"><label class="field"><span>Link HTTPS do vídeo ou arquivo externo</span><input name="link" type="url" required maxlength="2048"></label><label class="check"><input type="checkbox" name="restricted" required> Confirmei que o material pode ser aberto durante a avaliação sem solicitar identificação dos avaliadores.</label><p>O portal não controla permissões ou registros de acesso de serviços externos. Para arquivos Google, utilize o envio privado de PDF quando permitido nesta atividade.</p><button class="primary" type="submit">Registrar entrega ↗</button></form>':'';
+  const links=external?'<h2>Entregar por link</h2><form id="peer-link-delivery"><label class="field"><span>Link HTTPS do vídeo ou arquivo externo</span><input name="link" type="url" required maxlength="2048"></label><label class="check"><input type="checkbox" name="restricted" required> Confirmei que o material abre em janela anônima, sem login, senha ou pedido de autorização.</label><p>O portal não controla permissões ou registros de acesso de serviços externos. Para arquivos Google, utilize o envio privado de PDF quando permitido nesta atividade.</p><button class="primary" type="submit">Registrar entrega ↗</button></form>':'';
   set(heading('ENTREGA',x.name)+grid(intro,upload+links+notice));
   bind('peer-upload',async()=>{await openPrivateFiles('delivery',{classId:c,activityId:a,topicId:t})});
   form('peer-link-delivery',async f=>{const url=externalDeliveryLink(String(f.get('link')));if(/^https:\/\/(?:drive|docs)\.google\.com\//.test(url))throw Error('Envie o PDF pelo portal; não use link direto do Google Drive ou Docs.');const saved=await svc.submit(c,a,t,{destination:'external',format:'link',link:url,confirmRestricted:f.has('restricted')});if(!saved)throw Error('Sem confirmação da entrega.');render()});
@@ -193,21 +207,22 @@ async function editor(v,c,a){
  if(!writable.some(x=>x.id===c))throw Error('Turma não autorizada.');
  const creating=a==='new',x=creating?{kind:'oral',mode:'individual',format:'both',seconds:180,ratingSeconds:30,peer:true,scope:[c]}:(await svc.activities(c,{admin:true})).find(y=>y.id===a);
  if(!x)throw Error('Atividade indisponível.');
- const topics=creating||x.commonDelivery?[]:(await svc.topics(c,a)).sort((l,r)=>l.position-r.position);if(v!==epoch)return;
+ const offer=x.reservationScope==='offer';
+ const topics=creating||x.commonDelivery||offer?[]:(await svc.topics(c,a)).sort((l,r)=>l.position-r.position);if(v!==epoch)return;
  set(heading('CONFIGURAÇÃO','ÁREA DOCENTE')+'<form id="editor">'+grid(
  '<label class="field"><span>Nome da atividade</span><input name="name" maxlength="180" required value="'+esc(x.name)+'"></label><label class="field"><span>Tipo de atividade</span><select name="kind">'+opt('oral','Apresentação em sala',x.kind)+opt('delivery','Entrega de conteúdo',x.kind)+'</select></label><label class="field"><span>Modalidade</span><select name="mode">'+opt('individual','Individual',x.mode)+opt('group','Em grupo',x.mode)+'</select></label><label class="field"><span>Data da apresentação ou prazo da entrega (até o fim do dia, em Maceió)</span><input type="date" name="date" value="'+esc(x.date)+'"></label><label class="field"><span>Orientações e critérios</span><textarea required name="instructions" maxlength="6000">'+esc(x.instructions)+'</textarea></label>',
- '<label class="field"><span>Turmas</span><select name="scope"'+(creating?'':' disabled')+'>'+[opt('TODAS','TODAS as turmas ativas da oferta',creating||x.scope.length>1?'TODAS':c),...writable.map(y=>opt(y.id,classLabel(y.id),!creating?c:null))].join('')+'</select></label><label class="field"><span>Tópicos elegíveis, um por linha (vazio para entrega individual comum com avaliação por pares)</span><textarea name="topics">'+esc(topics.map(t=>t.label).join('\n'))+'</textarea></label><div class="field-row" id="oral-settings"><label class="field"><span>Duração da apresentação (segundos)</span><input type="number" name="seconds" min="60" max="1800" required value="'+x.seconds+'"></label><label class="field"><span>Avaliação (segundos)</span><input type="number" name="rating" min="10" max="300" required value="'+x.ratingSeconds+'"></label></div><label class="check"><input type="checkbox" name="peer"'+((x.kind==='delivery'?x.peerReviewCount>0:x.peer)?' checked':'')+'> Avaliação por pares</label><div id="peer-delivery-settings"><label class="field"><span>Avaliações obrigatórias por estudante (entregas individuais)</span><input name="peerCount" type="number" min="1" max="10" value="'+esc(x.peerReviewCount||3)+'"></label><label class="field"><span>Prazo de avaliação (até o fim do dia, Maceió)</span><input name="peerDate" type="date" value="'+esc(x.peerDeadline?new Date(x.peerDeadline.toMillis()-4*3600000).toISOString().slice(0,10):'')+'"></label></div><label class="field"><span>Formato de entrega</span><select name="format">'+opt('both','PDF e/ou link',x.format)+opt('pdf','PDF',x.format)+opt('link','Link',x.format)+'</select></label>')+
- actions('<button type="submit" class="primary">Salvar atividade ↗</button>',!creating?button(x.published?'Retirar da página':'Publicar atividade','publish'):'',link('admin','Voltar'))+notice+'</form>');
+ '<label class="field"><span>Turmas</span><select name="scope"'+(creating?'':' disabled')+'>'+[opt('TODAS','TODAS as turmas ativas da oferta',creating||x.scope.length>1?'TODAS':c),...writable.map(y=>opt(y.id,classLabel(y.id),!creating?c:null))].join('')+'</select></label><label class="field"><span>Tópicos elegíveis, um por linha (vazio para entrega individual comum com avaliação por pares)</span><textarea name="topics"'+(offer?' disabled aria-label="Catálogo global: não editável neste formulário"':'')+'>'+esc(topics.map(t=>t.label).join('\n'))+'</textarea></label><div class="field-row" id="oral-settings"><label class="field"><span>Duração da apresentação (segundos)</span><input type="number" name="seconds" min="60" max="1800" required value="'+x.seconds+'"></label><label class="field"><span>Avaliação (segundos)</span><input type="number" name="rating" min="10" max="300" required value="'+x.ratingSeconds+'"></label></div><label class="check"><input type="checkbox" name="peer"'+((x.kind==='delivery'?x.peerReviewCount>0:x.peer)?' checked':'')+'> Avaliação por pares</label><div id="peer-delivery-settings"><label class="field"><span>Avaliações obrigatórias por estudante (entregas individuais)</span><input name="peerCount" type="number" min="1" max="10" value="'+esc(x.peerReviewCount||3)+'"></label><label class="field"><span>Prazo de avaliação (até o fim do dia, Maceió)</span><input name="peerDate" type="date" value="'+esc(x.peerDeadline?new Date(x.peerDeadline.toMillis()-4*3600000).toISOString().slice(0,10):'')+'"></label></div><label class="field"><span>Formato de entrega</span><select name="format">'+opt('both','PDF e/ou link',x.format)+opt('pdf','PDF',x.format)+opt('link','Link',x.format)+'</select></label>')+
+ actions('<button type="submit" class="primary">Salvar atividade ↗</button>',!creating&&!ctx.prepareOnly?button(x.published?'Retirar da página':'Publicar atividade','publish'):'',link('admin','Voltar'))+notice+'</form>');
  const editorForm=document.querySelector('#editor'),settings=document.querySelector('#peer-delivery-settings');
  const updatePeer=()=>{const oral=editorForm.elements.kind.value==='oral';settings.hidden=oral||!editorForm.elements.peer.checked;document.querySelector('#oral-settings').hidden=!oral;};editorForm.elements.kind.addEventListener('change',updatePeer);editorForm.elements.peer.addEventListener('change',updatePeer);updatePeer();
  form('editor',async f=>{
   const scope=presentationTargets(ctx,creating?f.get('scope'):x.scope);
   const date=f.get('date');
-  const peerDate=f.get('peerDate');if(peerDate&&(!Number.isFinite(Date.parse(peerDate+'T00:00:00Z'))||new Date(peerDate+'T00:00:00Z').toISOString().slice(0,10)!==peerDate))throw Error('Data de avaliação inválida.');if(f.get('kind')==='delivery'&&f.has('peer')&&ctx.config?.peerDeliveryEnabled!==true)throw Error('Avaliação de entregas ainda não habilitada.');
-  const input={peerReviewCount:Number(f.get('peerCount')),peerDeadlineMillis:peerDate?Date.parse(peerDate+'T23:59:59.999-03:00')+1:null,name:f.get('name'),instructions:f.get('instructions'),kind:f.get('kind'),mode:f.get('mode'),format:f.get('format'),seconds:Number(f.get('seconds')),ratingSeconds:Number(f.get('rating')),peer:f.has('peer'),date,deadlineMillis:date?Date.parse(date+'T23:59:59.999-03:00')+1:null,topics:String(f.get('topics')).split('\n').map(y=>y.trim()).filter(Boolean)};
+  const peerDate=f.get('peerDate');if(peerDate&&(!Number.isFinite(Date.parse(peerDate+'T00:00:00Z'))||new Date(peerDate+'T00:00:00Z').toISOString().slice(0,10)!==peerDate))throw Error('Data de avaliação inválida.');if(!ctx.prepareOnly&&f.get('kind')==='delivery'&&f.has('peer')&&ctx.config?.peerDeliveryEnabled!==true)throw Error('Avaliação de entregas ainda não habilitada.');
+  const input={peerReviewCount:Number(f.get('peerCount')),peerDeadlineMillis:peerDate?Date.parse(peerDate+'T23:59:59.999-03:00')+1:null,name:f.get('name'),instructions:f.get('instructions'),kind:f.get('kind'),mode:f.get('mode'),format:f.get('format'),seconds:Number(f.get('seconds')),ratingSeconds:Number(f.get('rating')),peer:f.has('peer'),date,deadlineMillis:date?Date.parse(date+'T23:59:59.999-03:00')+1:null,topics:String(f.get('topics')??'').split('\n').map(y=>y.trim()).filter(Boolean)};
   const saved=await svc.saveActivity(scope,input,{id:creating?null:a});go(id('edit',scope[0],saved));if(!creating)tell('Atividade salva.');
  });
- if(!creating)bind('publish',async()=>{if(!confirm(x.published?'Retirar esta atividade da página?':'Disponibilizar esta atividade às turmas selecionadas?')){tell('Publicação não alterada.');return;}await svc.setPublished(x.scope,a,!x.published);render();});
+ if(!creating&&!ctx.prepareOnly)bind('publish',async()=>{if(!confirm(x.published?'Retirar esta atividade da página?':'Disponibilizar esta atividade às turmas selecionadas?')){tell('Publicação não alterada.');return;}await svc.setPublished(x.scope,a,!x.published);render();});
 }
 async function grading(v,c,a){
  if(!c||!a){

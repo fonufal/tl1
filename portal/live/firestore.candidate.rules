@@ -925,6 +925,98 @@ service cloud.firestore {
       let cfg = get(/databases/$(database)/documents/portalV2Config/current).data;
       return portalConfigEnabled(cfg) && cfg.presentationsEnabled == true;
     }
+    function pFacultyPreparation(c) {
+      let cfg=portalConfigData();
+      let cl=portalClassRecord(c);
+      return portalAdmin() && cfg.get('facultyWorkspaceEnabled',false)==true && cfg.get('enabled',true)==false
+        && cfg.get('pilotOnly',true)==false && c in cfg.get('classIds',[]) && cl.term==cfg.get('activeTerm','')
+        && cl.get('status','active')=='active';
+    }
+    function pFacultyDraft(c,a) {
+      return pFacultyPreparation(c) && get(pActivity(c,a)).data.get('published',true)==false
+        && get(pActivity(c,a)).data.get('locked',true)==false;
+    }
+    function pFacultyDraftAfter(c,a) {
+      return pFacultyPreparation(c) && getAfter(pActivity(c,a)).data.get('published',true)==false
+        && getAfter(pActivity(c,a)).data.get('locked',true)==false;
+    }
+
+    // AV1: one global catalog, one immutable UID claim, one atomic article lock.
+    function gCatalog(a) { return /databases/$(database)/documents/portalV2PresentationCatalogs/$(a); }
+    function gTopic(a,t) { return /databases/$(database)/documents/portalV2PresentationCatalogs/$(a)/topics/$(t); }
+    function gLock(a,t) { return /databases/$(database)/documents/portalV2PresentationCatalogs/$(a)/locks/$(t); }
+    function gClaim(a,u) { return /databases/$(database)/documents/portalV2PresentationCatalogs/$(a)/claims/$(u); }
+    function gOffer(c,a) { return get(pActivity(c,a)).data.get('reservationScope','class')=='offer'; }
+    function gAssignedClass() { return get(portalOfferAssignment(portalConfigData().activeTerm,portalEmail())).data.classId; }
+    function gPrep(a) {
+      let d=getAfter(gCatalog(a)).data;
+      return d.scope.size()==2 && d.term==portalConfigData().activeTerm
+        && pFacultyPreparation(d.scope[0]) && pFacultyPreparation(d.scope[1])
+        && d.scope[0]!=d.scope[1];
+    }
+    function gReadable(a) {
+      return portalAdmin() || (presentationsEnabled() && googleUser()
+        && pEligible(gAssignedClass(),a) && gOffer(gAssignedClass(),a));
+    }
+    function gOpen(c,a) {
+      let act=get(pActivity(c,a)).data;
+      return presentationsEnabled() && pEligible(c,a) && act.get('reservationScope','class')=='offer'
+        && act.kind=='delivery' && act.mode=='individual' && act.get('locked',true)==false
+        && act.deadline is timestamp && request.time < act.deadline;
+    }
+    function gLinked(c,a,t,u) {
+      let g=getAfter(gClaim(a,u)).data;
+      return g.classId==c && g.topicId==t && g.at==request.time
+        && get(gTopic(a,t)).data.taken==false && getAfter(gTopic(a,t)).data.taken==true
+        && getAfter(gLock(a,t)).data.owner==u && getAfter(gLock(a,t)).data.classId==c;
+    }
+    function gAdminCancel(a,c,t,u) {
+      let d=get(gCatalog(a)).data;
+      let k=get(gClaim(a,u)).data;
+      return portalAdmin() && c in d.scope && k.classId==c && k.topicId==t
+        && get(pActivity(d.scope[0],a)).data.published==false && get(pActivity(d.scope[1],a)).data.published==false
+        && get(pActivity(d.scope[0],a)).data.locked==false && get(pActivity(d.scope[1],a)).data.locked==false
+        && !pHasSubmission(c,a,t) && !existsAfter(gLock(a,t)) && !existsAfter(gClaim(a,u)) && !existsAfter(pClaim(c,a,u))
+        && !existsAfter(pReservation(c,a,t)) && !existsAfter(pTopic(c,a,t))
+        && getAfter(gTopic(a,t)).data.taken==false;
+    }
+    match /portalV2PresentationCatalogs/{a} {
+      allow get: if gReadable(a);
+      allow create: if portalAdmin() && request.resource.data.keys().hasOnly(['term','scope','source','count'])
+        && request.resource.data.scope.size()==2 && request.resource.data.scope[0]!=request.resource.data.scope[1]
+        && request.resource.data.term==portalConfigData().activeTerm
+        && pFacultyPreparation(request.resource.data.scope[0]) && pFacultyPreparation(request.resource.data.scope[1])
+        && request.resource.data.count is int && request.resource.data.count>=1 && request.resource.data.count<=450;
+      match /topics/{t} {
+        allow get,list: if gReadable(a);
+        allow create: if gPrep(a) && request.resource.data.keys().hasOnly(['label','title','authors','doi','url','year','position','taken'])
+          && request.resource.data.taken==false && request.resource.data.doi is string
+          && request.resource.data.url.matches('^https://cadernos[.]abralin[.]org/index[.]php/cadernos/article/view/[0-9]+$');
+        allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['taken'])
+          && ((resource.data.taken==false && request.resource.data.taken==true && googleUser()
+            && gOpen(gAssignedClass(),a) && !exists(gClaim(a,request.auth.uid))
+            && gLinked(gAssignedClass(),a,t,request.auth.uid))
+          || (resource.data.taken==true && request.resource.data.taken==false && portalAdmin()
+            && gAdminCancel(a,get(gLock(a,t)).data.classId,t,get(gLock(a,t)).data.owner)));
+      }
+      match /locks/{t} {
+        allow get,list: if portalAdmin();
+        allow create: if request.resource.data.keys().hasOnly(['classId','owner','at'])
+          && request.resource.data.owner==request.auth.uid && request.resource.data.at==request.time
+          && gOpen(request.resource.data.classId,a) && gLinked(request.resource.data.classId,a,t,request.auth.uid);
+        allow delete: if gAdminCancel(a,resource.data.classId,t,resource.data.owner);
+      }
+      match /claims/{u} {
+        allow get: if portalAdmin() || (gReadable(a) && request.auth.uid==u);
+        allow list: if portalAdmin();
+        allow create: if request.auth.uid==u && request.resource.data.keys().hasOnly(['classId','topicId','at'])
+          && request.resource.data.at==request.time && gOpen(request.resource.data.classId,a)
+          && gLinked(request.resource.data.classId,a,request.resource.data.topicId,u)
+          && getAfter(pClaim(request.resource.data.classId,a,u)).data.topicId==request.resource.data.topicId
+          && getAfter(pReservation(request.resource.data.classId,a,request.resource.data.topicId)).data.owner==u;
+        allow delete: if gAdminCancel(a,resource.data.classId,resource.data.topicId,u);
+      }
+    }
     function pActivity(c, a) {
       return /databases/$(database)/documents/portalV2Classes/$(c)/presentationActivities/$(a);
     }
@@ -1041,15 +1133,29 @@ service cloud.firestore {
       allow list, write: if presentationsEnabled() && portalAdmin();
     }
     match /portalV2Classes/{c}/presentationActivities/{a} {
+      // Preparation exception is admin-only; never grant the live/student helpers.
+      allow get: if pFacultyPreparation(c) && (resource == null || (resource.data.get('published',true)==false && resource.data.get('locked',false)==false));
+      allow list: if pFacultyPreparation(c) && resource.data.published==false;
+      allow create: if pFacultyPreparation(c) && request.resource.data.published==false && request.resource.data.locked==false;
+      allow update: if pFacultyDraft(c,a) && request.resource.data.published==false && request.resource.data.locked==false;
+
       allow get, list: if presentationsEnabled() && (portalAdmin()
         || (portalMember(c) && resource.data.published == true) || pStaff(c, a));
       allow create,delete: if presentationsEnabled() && portalAdmin() && !exists(peerState(c,a));
       allow update: if presentationsEnabled() && portalAdmin() &&
         (!exists(peerState(c,a)) || (get(peerState(c,a)).data.phase=='resetting' && !existsAfter(peerState(c,a)) && peerResetReceipt(c,a,get(peerState(c,a)).data.generation) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['locked','updatedAt']) && request.resource.data.locked==false && request.resource.data.updatedAt==request.time) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['published','updatedAt']) || (peerDeliveryOn() && get(peerState(c,a)).data.phase in ['prepared','open','closed'] && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['peerDeadline','updatedAt']) && request.resource.data.peerDeadline is timestamp && request.resource.data.peerDeadline>resource.data.peerDeadline && request.resource.data.peerDeadline>request.time && request.resource.data.updatedAt==request.time));
       match /topics/{t} {
+        allow get,list: if pFacultyDraft(c,a);
+        allow create,update,delete: if pFacultyDraftAfter(c,a);
+
         allow get: if presentationsEnabled() && (portalAdmin() || pStudentTopic(c,a,t) || pStaff(c,a));
         allow list: if presentationsEnabled() && (portalAdmin() || (pStudentActivity(c,a) && get(pActivity(c,a)).data.get('commonDelivery',false)==false) || pStaff(c,a));
         allow delete: if presentationsEnabled() && portalAdmin();
+        allow create: if gOpen(c,a) && gLinked(c,a,t,request.auth.uid)
+          && request.resource.data.keys().hasOnly(['label','position','taken'])
+          && request.resource.data.label==get(gTopic(a,t)).data.label
+          && request.resource.data.position==get(gTopic(a,t)).data.position
+          && request.resource.data.taken==true;
         allow create: if presentationsEnabled() && (portalAdmin() || (
           pEligible(c,a) && pReservationsOpen(c,a) && pCommonDelivery(c,a)
           && request.resource.data.keys().hasOnly(['label','position','taken'])
@@ -1059,7 +1165,7 @@ service cloud.firestore {
           && getAfter(pReservation(c,a,t)).data.owner==request.auth.uid
         ));
         allow update: if presentationsEnabled() && (portalAdmin() || (
-          pEligible(c, a) && pReservationsOpen(c,a) && resource.data.taken == false && request.resource.data.taken == true
+          pEligible(c, a) && !gOffer(c,a) && pReservationsOpen(c,a) && resource.data.taken == false && request.resource.data.taken == true
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['taken'])
           && !exists(pClaim(c, a, request.auth.uid))
           && getAfter(pClaim(c, a, request.auth.uid)).data.topicId == t
@@ -1078,7 +1184,7 @@ service cloud.firestore {
           && request.resource.data.topicId is string
           && ((request.resource.data.role == 'owner'
             && request.resource.data.keys().hasOnly(['topicId','role','name','at'])
-            && ((!pCommonDelivery(c,a) && get(pTopic(c, a, request.resource.data.topicId)).data.taken == false) || (pCommonDelivery(c,a) && !exists(pTopic(c,a,request.resource.data.topicId))))
+            && ((gOffer(c,a) && gLinked(c,a,request.resource.data.topicId,u)) || (!gOffer(c,a) && ((!pCommonDelivery(c,a) && get(pTopic(c, a, request.resource.data.topicId)).data.taken == false) || (pCommonDelivery(c,a) && !exists(pTopic(c,a,request.resource.data.topicId))))))
             && getAfter(pTopic(c, a, request.resource.data.topicId)).data.taken == true
             && getAfter(pReservation(c, a, request.resource.data.topicId)).data.owner == u)
           || (request.resource.data.role == 'member' && pGroup(c, a)
@@ -1100,7 +1206,7 @@ service cloud.firestore {
           && request.resource.data.status == 'active' && request.resource.data.count == 1
           && request.resource.data.reservationId is string && request.resource.data.reservationId.size() == 36
           && request.resource.data.topic == getAfter(pTopic(c, a, t)).data.label
-          && ((!pCommonDelivery(c,a) && get(pTopic(c,a,t)).data.taken==false) || (pCommonDelivery(c,a) && !exists(pTopic(c,a,t)))) && getAfter(pTopic(c, a, t)).data.taken == true
+          && ((gOffer(c,a) && gLinked(c,a,t,request.auth.uid)) || (!gOffer(c,a) && ((!pCommonDelivery(c,a) && get(pTopic(c,a,t)).data.taken==false) || (pCommonDelivery(c,a) && !exists(pTopic(c,a,t)))))) && getAfter(pTopic(c, a, t)).data.taken == true
           && !exists(pClaim(c, a, request.auth.uid))
           && getAfter(pClaim(c, a, request.auth.uid)).data.topicId == t;
         allow update: if presentationsEnabled() && (portalAdmin() || (

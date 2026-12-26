@@ -6,6 +6,7 @@ function safe(x){if(!validId(x))throw Error('Identificador inválido.');return x
 function self(){const u=auth.currentUser;if(!u)throw Error('Entre com a conta Google autorizada.');return u;}
 const root=(c,...p)=>doc(db,'portalV2Classes',safe(c),...p);
 const base=(c,a,...p)=>root(c,'presentationActivities',safe(a),...p);
+const catalog=(a,...p)=>doc(db,'portalV2PresentationCatalogs',safe(a),...p);
 const under=(c,a,...p)=>collection(db,'portalV2Classes',safe(c),'presentationActivities',safe(a),...p);
 const live=(c,mode='current')=>root(c,'presentationLive',mode);
 const member=(c,uid)=>root(c,'members',uid);
@@ -16,8 +17,9 @@ export async function presentationContext(){
  let ctx;
  try{ctx=await context();}catch(e){if(e?.code==='unavailable'||e?.code==='auth/network-request-failed')throw e;}
  const conf=await read(doc(db,'portalV2Config','current'));
- if(conf?.enabled!==true||conf?.presentationsEnabled!==true||!Array.isArray(conf.classIds)||conf.classIds.length>30)throw Error('Apresentações ainda não estão habilitadas neste ambiente.');
- if(ctx?.admin)return {...ctx,roles:{}};
+ const prepareOnly=ctx?.admin===true&&conf?.facultyWorkspaceEnabled===true&&conf?.pilotOnly===false&&conf?.enabled===false;
+ if((!prepareOnly&&(conf?.enabled!==true||conf?.presentationsEnabled!==true))||!Array.isArray(conf.classIds)||conf.classIds.length>30)throw Error('Apresentações ainda não estão habilitadas neste ambiente.');
+ if(ctx?.admin)return {...ctx,roles:{},prepareOnly};
  const roles={};
  for(const c of conf.classIds){
   if(!validId(c))continue;
@@ -30,16 +32,25 @@ export async function presentationContext(){
 export async function activities(c,{admin=false,ids}={}){
  if(ids)return (await Promise.all(ids.filter(validId).map(a=>read(base(c,a))))).filter(Boolean);
  const coll=collection(db,'portalV2Classes',safe(c),'presentationActivities');
- return records(await getDocsFromServer(admin?coll:query(coll,where('published','==',true))));
+ const prep=admin&&(await presentationContext()).prepareOnly===true;
+ return records(await getDocsFromServer(admin&&!prep?coll:query(coll,where('published','==',!prep))));
 }
-export const topics=(c,a)=>getDocsFromServer(under(c,a,'topics')).then(records);
+export async function topics(c,a){
+ const activity=await read(base(c,a));
+ if(activity?.reservationScope==='offer')return records(await getDocsFromServer(collection(db,'portalV2PresentationCatalogs',safe(a),'topics')));
+ return records(await getDocsFromServer(under(c,a,'topics')));
+}
+export const ownTopic=(c,a,t)=>read(base(c,a,'topics',safe(t)));
 export const ownClaim=(c,a)=>read(base(c,a,'claims',self().uid));
 export const ownReservation=(c,a,t)=>read(base(c,a,'reservations',safe(t)));
 export const ownSubmission=(c,a,t)=>read(base(c,a,'submissions',safe(t)));
 export const ownVote=(c,r)=>read(root(c,'presentationRounds',safe(r),'votes',self().uid));
 export async function history(c){return records(await getDocsFromServer(collection(db,'portalV2Classes',safe(c),'histories',self().uid,'presentations')));}
 export async function saveActivity(classes,input,{id=null}={}){
- const x=activityInput(input),targets=presentationTargets(await context(),classes).map(safe);
+ const pc=await presentationContext();
+ const targets=presentationTargets(pc,classes).map(safe);
+ const original=id?await read(base(targets[0],id)):null,offer=original?.reservationScope==='offer';
+ const x=activityInput(input,{draft:pc.prepareOnly===true,globalCatalog:offer});
  if(!id)id=doc(collection(db,'portalV2PresentationDraftIds')).id;
  else safe(id);
  const topicIds=x.topics.map((_,i)=>'t'+String(i+1).padStart(3,'0'));
@@ -48,13 +59,14 @@ export async function saveActivity(classes,input,{id=null}={}){
   const topicReads=await Promise.all(targets.map((c,k)=>Promise.all((prev[k].data()?.topicIds??[]).map(t=>tx.get(base(c,id,'topics',safe(t)))))));
   targets.forEach((c,k)=>{
    const old=prev[k].data(),oldTopics=topicReads[k],a=base(c,id);
+   if(pc.prepareOnly&&(old?.published===true||old?.locked===true))throw Error('A preparação docente só permite alterar rascunhos.');
    if(old?.locked&&old.peerReviewCount>0)throw Error('Distribuição de avaliações já preparada; preserve a configuração.');
    if(old?.published&&(old.peerReviewCount>0||x.peerReviewCount>0)&&(Boolean(old.commonDelivery)!==x.commonDelivery||(old.peerReviewCount||0)!==x.peerReviewCount||old.peerDeadline?.toMillis()!==(x.peerDeadlineMillis??undefined)||old.deadline?.toMillis()!==(x.deadlineMillis??undefined)||old.kind!==x.kind||old.mode!==x.mode))throw Error('Retire a publicação antes de modificar a configuração de avaliação.');
    if(old&&old.scope.length!==targets.length)throw Error('O escopo original deve ser mantido.');
    if(old&&JSON.stringify([...old.scope].sort())!==JSON.stringify([...targets].sort()))throw Error('O escopo original deve ser mantido.');
    const hasReservation=oldTopics.some(t=>t.data()?.taken);
    if(hasReservation&&(old.kind!==x.kind||old.mode!==x.mode||oldTopics.length!==x.topics.length||oldTopics.some((t,i)=>t.data()?.label!==x.topics[i])))throw Error('Esta atividade já tem reservas. Mantenha a lista e o tipo, ou crie uma nova.');
-   tx.set(a,{name:x.name,instructions:x.instructions,kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer,commonDelivery:x.commonDelivery,peerReviewCount:x.peerReviewCount,peerDeadline:x.peerDeadlineMillis===null?null:Timestamp.fromMillis(x.peerDeadlineMillis),date:x.date,deadline:x.deadlineMillis===null?null:Timestamp.fromMillis(x.deadlineMillis),scope:targets,topicIds,published:old?.published===true,locked:old?.locked===true,updatedAt:serverTimestamp(),createdAt:old?.createdAt??serverTimestamp(),createdBy:old?.createdBy??self().uid});
+   tx.set(a,{name:x.name,instructions:x.instructions,kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer,commonDelivery:x.commonDelivery,peerReviewCount:x.peerReviewCount,peerDeadline:x.peerDeadlineMillis===null?null:Timestamp.fromMillis(x.peerDeadlineMillis),date:x.date,deadline:x.deadlineMillis===null?null:Timestamp.fromMillis(x.deadlineMillis),scope:targets,topicIds,...(offer?{reservationScope:'offer'}:{}),published:old?.published===true,locked:old?.locked===true,updatedAt:serverTimestamp(),createdAt:old?.createdAt??serverTimestamp(),createdBy:old?.createdBy??self().uid});
    x.topics.forEach((label,i)=>{if(oldTopics[i]?.data()?.label!==label)tx.set(base(c,id,'topics',topicIds[i]),{label,position:i,taken:false});});
    oldTopics.slice(x.topics.length).forEach(t=>tx.delete(t.ref));
   });
@@ -62,12 +74,20 @@ export async function saveActivity(classes,input,{id=null}={}){
  return id;
 }
 export async function setPublished(classes,a,published){
- const targets=presentationTargets(await context(),classes);
+ const pc=await presentationContext();
+ if(pc.prepareOnly)throw Error('A publicação não está disponível durante a preparação docente.');
+ const targets=presentationTargets(pc,classes);
  const batch=writeBatch(db);
- for(const c of targets)batch.update(base(c,a),{published,updatedAt:serverTimestamp()});
+ for(const c of targets){
+  const old=await read(base(c,a));
+  if(published&&old?.kind==='delivery'&&(!old.deadline||old.deadline.toMillis()<=Date.now()||(old.peerReviewCount>0&&(!old.peerDeadline||old.peerDeadline.toMillis()<=old.deadline.toMillis()))))throw Error('Defina os prazos de entrega e avaliação antes de publicar.');
+  batch.update(base(c,a),{published,updatedAt:serverTimestamp()});
+ }
  await batch.commit();
 }
 export async function reserve(c,a,t){
+ const activity=await read(base(c,a));
+ if(activity?.reservationScope==='offer')return reserveOffer(c,a,t);
  const u=self(),ref=base(c,a,'claims',u.uid),res=base(c,a,'reservations',safe(t)),topic=base(c,a,'topics',t),reservationId=crypto.randomUUID();
  await runTransaction(db,async tx=>{
   const [ar,tr,cr,m]=await Promise.all([tx.get(base(c,a)),tx.get(topic),tx.get(ref),tx.get(member(c,u.uid))]);
@@ -78,6 +98,42 @@ export async function reserve(c,a,t){
   tx.set(res,{owner:u.uid,ownerName:m.data().name,topic:tr.data().label,status:'active',count:1,reservationId,at:serverTimestamp()});
  });
  return ownClaim(c,a);
+}
+async function reserveOffer(c,a,t){
+ const u=self(),reservationId=crypto.randomUUID(),gc=catalog(a,'claims',u.uid),gt=catalog(a,'topics',safe(t)),lc=base(c,a,'claims',u.uid);
+ await runTransaction(db,async tx=>{
+  const [ar,top,claim,local,m]=await Promise.all([tx.get(base(c,a)),tx.get(gt),tx.get(gc),tx.get(lc),tx.get(member(c,u.uid))]);
+  if(claim.exists()||local.exists())throw Error('Você já selecionou um artigo nesta oferta.');
+  if(!ar.data()?.published||ar.data().locked||!top.exists()||top.data().taken||!m.exists())throw Error('Artigo indisponível ou matrícula não autorizada.');
+  const x=top.data(),at=serverTimestamp();tx.update(gt,{taken:true});
+  tx.set(gc,{classId:c,topicId:t,at});tx.set(catalog(a,'locks',t),{owner:u.uid,classId:c,at});
+  tx.set(base(c,a,'topics',t),{label:x.label,position:x.position,taken:true});
+  tx.set(lc,{topicId:t,role:'owner',name:m.data().name,at});
+  tx.set(base(c,a,'reservations',t),{owner:u.uid,ownerName:m.data().name,topic:x.label,status:'active',count:1,reservationId,at});
+ });return ownClaim(c,a);
+}
+export async function importPreparationBundle(bundle){
+ const pc=await presentationContext();if(!pc.admin||pc.prepareOnly!==true)throw Error('Importação somente na preparação docente privada.');
+ if(bundle?.format!=='tl1-apresentacoes-preparacao-v1'||!Array.isArray(bundle.activities)||bundle.activities.length!==2)throw Error('Pacote de preparação inválido.');
+ const targets=presentationTargets(pc,'TODAS'),term=pc.config.activeTerm;
+ if(targets.length!==2)throw Error('A oferta precisa conter as duas turmas ativas.');
+ const [av1,av2]=bundle.activities;
+ if(av1.idSeed!=='av1-divulgacao-cadlin'||av2.idSeed!=='av2-linguistica-tres-minutos'||!Array.isArray(av1.catalog)||av1.catalog.length!==383||av2.topics.length!==51)throw Error('Catálogo ou tópicos inesperados.');
+ const ids=[av1,av2].map(x=>safe(x.idSeed+'-'+term.replace(/[^A-Za-z0-9_-]/g,'-')));
+ const [x,y]=[activityInput(av1,{draft:true,globalCatalog:true}),activityInput(av2,{draft:true})];
+ const articles=av1.catalog;if(new Set(articles.map(z=>z.id)).size!==articles.length||new Set(articles.map(z=>z.doi)).size!==articles.length)throw Error('DOI ou identificador duplicado.');
+ const docs=await Promise.all(ids.flatMap(a=>targets.map(c=>read(base(c,a)))));
+ // Strict idempotence: never replace an existing semester's draft by accident.
+ if(docs.some(Boolean))throw Error('Já existe ao menos um rascunho destes IDs. Confira os existentes; a importação não sobrescreve dados.');
+ const global=await read(catalog(ids[0]));if(global)throw Error('Já existe catálogo no ID desta oferta.');
+ const b=writeBatch(db);
+ const build=(z,topicIds)=>({name:z.name,instructions:z.instructions,kind:z.kind,mode:z.mode,format:z.format,seconds:z.seconds,ratingSeconds:z.ratingSeconds,peer:z.peer,commonDelivery:z.commonDelivery,peerReviewCount:z.peerReviewCount,peerDeadline:null,date:'',deadline:null,scope:targets,topicIds,published:false,locked:false,updatedAt:serverTimestamp(),createdAt:serverTimestamp(),createdBy:self().uid});
+ // 491 writes: 383 articles + metadata + 4 activities + 102 AV2 topics.
+ b.set(catalog(ids[0]),{term,scope:targets,source:'Cadernos de Linguística OAI-PMH/Crossref',count:articles.length});
+ articles.forEach((z,i)=>b.set(catalog(ids[0],'topics',safe(z.id)),{label:z.title+' · '+z.year,title:z.title,authors:z.authors,doi:z.doi,url:z.url,year:z.year,position:i,taken:false}));
+ const topicIds=y.topics.map((_,i)=>'t'+String(i+1).padStart(3,'0'));
+ for(const c of targets){b.set(base(c,ids[0]),{...build(x,[]),reservationScope:'offer'});b.set(base(c,ids[1]),build(y,topicIds));y.topics.forEach((label,i)=>b.set(base(c,ids[1],'topics',topicIds[i]),{label,position:i,taken:false}));}
+ await b.commit();return ids;
 }
 export async function createInvite(c,a,t){
  const id=crypto.randomUUID(),ref=base(c,a,'invites',id),u=self();
@@ -122,10 +178,12 @@ export async function cancelReservation(c,a,t,reason){
  await runTransaction(db,async tx=>{
   const [r,activity,presentation,submission,review,...current]=await Promise.all([tx.get(res),tx.get(base(c,a)),tx.get(live(c)),tx.get(base(c,a,'submissions',t)),tx.get(base(c,a,'reviews',t)),...claims.map(p=>tx.get(base(c,a,'claims',p.id)))]);
   if(!r.exists()||r.data().status!=='active'||r.data().count!==current.length||current.some(p=>p.data()?.topicId!==t))throw Error('Reserva alterada. Atualize.');
+  const offer=activity.data()?.reservationScope==='offer';
+  let gs=[],lock=null,gc=null;if(offer){[lock,gc,...gs]=await Promise.all([tx.get(catalog(a,'locks',t)),tx.get(catalog(a,'claims',r.data().owner)),...activity.data().scope.map(k=>tx.get(base(k,a)))]);if(!lock.exists()||!gc.exists()||gs.some(z=>z.data()?.published!==false||z.data()?.locked!==false))throw Error('Retire a publicação das duas turmas antes de cancelar.');}
   if(activity.data()?.published)throw Error('Retire a publicação temporariamente antes de cancelar a reserva.');
   if(activity.data()?.locked===true||presentation.data()?.activityId===a||submission.exists()||review.exists())throw Error('Já existe sessão, entrega ou devolutiva; preservar o registro e tratar com o docente.');
   tx.set(audit,{kind:'cancel-reservation',topicId:t,reservation:r.data(),claims:current.map(p=>({uid:p.id,...p.data()})),reason:reason.trim(),author:self().uid,at:serverTimestamp()});
-  current.forEach(p=>tx.delete(p.ref));tx.delete(res);tx.update(top,{taken:false});
+  current.forEach(p=>tx.delete(p.ref));tx.delete(res);if(offer){tx.delete(top);tx.delete(lock.ref);tx.delete(gc.ref);tx.update(catalog(a,'topics',t),{taken:false});}else tx.update(top,{taken:false});
  });
  return read(audit);
 }

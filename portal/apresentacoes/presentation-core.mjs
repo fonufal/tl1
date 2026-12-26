@@ -13,15 +13,16 @@ export function presentationTargets(ctx,scope='TODAS'){
  if(!targets.length||targets.length>2||targets.some(id=>!ids.includes(id)))throw Error('Escolha uma ou duas turmas ativas da oferta vigente.');
  return targets;
 }
-export function activityInput(x){
+export function activityInput(x,{draft=false,globalCatalog=false}={}){
  if(!str(x.name,180)||!str(x.instructions,6000)||!['oral','delivery'].includes(x.kind)||!['individual','group'].includes(x.mode)||!['pdf','link','both'].includes(x.format)||!bounded(x.seconds,60,1800)||!bounded(x.ratingSeconds,10,300)||!Array.isArray(x.topics)||(x.topics.length<1&&!(x.kind==='delivery'&&x.mode==='individual'&&x.peer===true))||x.topics.length>180||x.topics.some(t=>!str(t,500)))throw Error('Preencha todos os campos e informe de 1 a 180 tópicos.');
  const topics=x.topics.map(t=>t.trim());
  if(new Set(topics.map(t=>t.normalize('NFKC').toLocaleLowerCase('pt-BR'))).size!==topics.length)throw Error('Remova tópicos duplicados.');
  if(x.date&&(!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!Number.isFinite(Date.parse(x.date+'T00:00:00Z'))||new Date(x.date+'T00:00:00Z').toISOString().slice(0,10)!==x.date))throw Error('Data civil inválida.');
- if(x.kind==='delivery'&&(!Number.isFinite(x.deadlineMillis)||x.deadlineMillis<=0))throw Error('Informe o prazo de entrega.');
+ if(x.kind==='delivery'&&!(draft&&x.deadlineMillis===null)&&(!Number.isFinite(x.deadlineMillis)||x.deadlineMillis<=0))throw Error('Informe o prazo de entrega.');
  const peerDelivery=x.kind==='delivery'&&x.peer===true,peerReviewCount=peerDelivery?Number(x.peerReviewCount??3):0;
- if(peerDelivery&&(!bounded(peerReviewCount,1,10)||x.mode!=='individual'||!Number.isFinite(x.peerDeadlineMillis)||x.peerDeadlineMillis<=x.deadlineMillis))throw Error('Avaliação de entregas: atividade individual, 1 a 10 avaliações e prazo posterior à entrega.');
- return {commonDelivery:peerDelivery&&topics.length===0,peerReviewCount,peerDeadlineMillis:peerReviewCount?x.peerDeadlineMillis:null,name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
+ if(peerDelivery&&(!bounded(peerReviewCount,1,10)||x.mode!=='individual'||(!(draft&&x.peerDeadlineMillis===null&&x.deadlineMillis===null)&&(!Number.isFinite(x.peerDeadlineMillis)||x.peerDeadlineMillis<=x.deadlineMillis))))throw Error('Avaliação de entregas: atividade individual, 1 a 10 avaliações e prazo posterior à entrega.');
+ if(globalCatalog&&(!peerDelivery||x.mode!=='individual'||x.format!=='link'||peerReviewCount!==3||topics.length))throw Error('AV1 usa catálogo global, entrega individual por link e três avaliações.');
+ return {commonDelivery:!globalCatalog&&peerDelivery&&topics.length===0,peerReviewCount,peerDeadlineMillis:peerReviewCount?x.peerDeadlineMillis:null,name:x.name.trim(),instructions:x.instructions.trim(),kind:x.kind,mode:x.mode,format:x.format,seconds:x.seconds,ratingSeconds:x.ratingSeconds,peer:x.peer===true,date:x.date||'',deadlineMillis:x.kind==='delivery'?x.deadlineMillis:null,topics};
 }
 export function restrictedLink(input,format='link'){
  let u;try{u=new URL(String(input).trim())}catch{throw Error('Informe o endereço HTTPS do arquivo.')}

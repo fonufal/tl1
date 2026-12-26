@@ -24,6 +24,25 @@ const routeAllowed=r=>r==='mine'||quizEnabled()||(prepareEnabled()&&preparationR
 let bankUnit='',bankBlock='';
 const canMonitor=()=>!ctx?.admin&&ctx?.config?.quizMonitorEnabled===true&&selectedClass()?.role==='monitor'&&selectedClass()?.scopes?.includes('quiz')&&isActiveClass(selectedClass());
 const canAnswer=()=>Boolean(ctx&&!ctx.admin&&ctx.activeClassId===cid&&selectedClass()?.role==='student');
+// Deep links identify a teacher-controlled block; the URL is not authorization.
+// No private activity lookup or selection is performed for students.
+const qrBlockRanges=Object.freeze({'01':'ABC','02':'ABCD','03':'ABCDEFG','05':'ABCD','06':'ABC','07':'ABCDE','08':'ABCD','09':'ABCDEF'});
+function requestedQRBlock(){
+ const values=new URLSearchParams(location.search).getAll('bloco');
+ if(!values.length)return null;
+ const m=values.length===1?/^(0[12356789])-([A-G])$/.exec(values[0]):null;
+ return m&&qrBlockRanges[m[1]]?.includes(m[2])?m[1]+'-'+m[2]:'';
+}
+const blockFromLiveTitle=v=>{
+ const m=/^Aula (\d{2}) · Bloco ([A-Z]) — .+/.exec(typeof v?.title==='string'?v.title:'');
+ return m?m[1]+'-'+m[2]:null;
+};
+const qrMatches=v=>{const requested=requestedQRBlock();return requested===null||Boolean(requested)&&blockFromLiveTitle(v)===requested};
+const qrLabel=()=>{const requested=requestedQRBlock();return requested?'Aula '+requested.slice(0,2)+' · Bloco '+requested.slice(3):''};
+const qrBadge=()=>route()==='student'&&qrLabel()?'<p class="meta">'+e(qrLabel())+'</p>':'';
+const studentRunAllowed=v=>Boolean(quizEnabled()&&canAnswer()&&isActiveClass(selectedClass())&&navigator.onLine&&synced&&v?.runId&&['lobby','question','closed','result','finalizing'].includes(v.phase)&&qrMatches(v));
+const studentRunCurrent=v=>studentRunAllowed(v)&&studentRunAllowed(live)&&v.runId===live.runId&&v.title===live.title;
+const studentActionReady=(v,phase)=>route()==='student'&&studentRunCurrent(v)&&live.phase===phase&&(phase==='lobby'||v.stepId===live.stepId);
 const ts=x=>x?.toMillis?.()??0;
 const nowMs=()=>Date.now();
 function remain(){const now=ctx?.admin&&Number.isFinite(serverNow())?serverNow():nowMs();return Math.max(0,Math.ceil((ts(live?.openedAt)+1000*(live?.seconds??0)-now)/1000))}
@@ -67,13 +86,13 @@ function subscribe(){
  render();
 }
 async function refreshOwn(){
- if(!canAnswer()||!synced||!live?.runId||live.phase==='ended')return;
+ if(!studentRunAllowed(live))return;
  const key=live.runId+'/'+(live.stepId||'')+'/'+live.phase;
  if(ownKey===key)return;ownKey=key;const token=++ownVersion,v=live, c=cid;
  try{
   const inRun=await fb.getJoined(c,v);
   const answer=inRun&&v.stepId?await fb.ownAnswer(c,v):null;
-  if(token!==ownVersion)return;
+  if(token!==ownVersion||!studentRunCurrent(v))return;
   joined=joined||inRun;if(answer)stored=answer;render();
  }catch(err){if(token===ownVersion){ownKey='';emitError(err)}}
 }
@@ -89,7 +108,9 @@ function classChooser(){
 }
 function chooseClassBindings(){document.querySelector('#class')?.addEventListener('change',ev=>{const c=ev.target.value;if(!ctx.classes.some(x=>x.id===c))return;cid=c;history=[];listing=[];report=null;detail=null;subscribe();onRoute()})}
 function landing(authenticated=false){
- show('<div class="eq-grid center"><div>'+head('TEORIA LINGUÍSTICA 1','EM QUESTÃO')+'<p class="lead">Atividade de compreensão, aplicação e discussão de teorias linguísticas, realizada em sala de aula. Compare conceitos e perspectivas teóricas, examine argumentos e interprete evidências.</p><p>As respostas são individuais. Não há classificação, prêmio por velocidade ou nota automática.</p></div><div class="eq-rule">'+(authenticated?classChooser()+'<h2>'+(synced?'Nenhuma atividade em andamento':listening?'Aguardando confirmação do servidor':'Sem conexão confirmada')+'</h2><p>Quando o professor iniciar uma sessão para sua turma, esta página será atualizada.</p>'+actions(link('mine','Meus resultados')):'<h2>Entre com sua conta Google autorizada</h2>'+actions(button('signin','Entrar com Google ↗',true,waiting||signingOut)))+'</div></div>');
+ const requested=route()==='student'?requestedQRBlock():null;
+ const waitingBlock=requested?'<h2>'+e(qrLabel())+'</h2><p>Aguarde o professor abrir este bloco para sua turma. A página se atualizará automaticamente quando a atividade correspondente estiver em andamento.</p>':'';
+ show('<div class="eq-grid center"><div>'+head('TEORIA LINGUÍSTICA 1','EM QUESTÃO')+qrBadge()+'<p class="lead">Atividade de compreensão, aplicação e discussão de teorias linguísticas, realizada em sala de aula. Compare conceitos e perspectivas teóricas, examine argumentos e interprete evidências.</p><p>As respostas são individuais. Não há classificação, prêmio por velocidade ou nota automática.</p></div><div class="eq-rule">'+(authenticated?classChooser()+(waitingBlock||'<h2>'+(synced?'Nenhuma atividade em andamento':listening?'Aguardando confirmação do servidor':'Sem conexão confirmada')+'</h2><p>Quando o professor iniciar uma sessão para sua turma, esta página será atualizada.</p>')+actions(link('mine','Meus resultados')):'<h2>Entre com sua conta Google autorizada</h2>'+actions(button('signin','Entrar com Google ↗',true,waiting||signingOut)))+'</div></div>');
  on('signin',()=>work(fb.login));chooseClassBindings();
 }
 const phaseLine=v=>'<p class="meta">'+e(TYPES[v.type]||'Atividade')+' · '+(v.index+1)+' / '+e(v.total)+'</p>';
@@ -105,7 +126,7 @@ function bars(v){
 }
 function student(){
  const v=live;
- if(!synced||!v||['idle','ended'].includes(v.phase)||!canAnswer()){landing(true);return}
+ if(!studentRunAllowed(v)){landing(true);return}
  let body='';
  if(v.phase==='lobby'||!joined){body='<h2>'+e(v.title)+'</h2><p>'+e(selectedClass()?.label)+'</p><p>'+(v.phase==='lobby'?(joined?'Participação confirmada. Aguarde a primeira etapa.':'Confirme sua participação antes da primeira etapa.'):'A entrada de novos participantes terminou. Se você já entrou, aguarde a confirmação do servidor.')+'</p>'+(!joined&&v.phase==='lobby'?button('join','Entrar na atividade ↗',true,waiting):'')}
  else if(v.phase==='result') body=phaseLine(v)+'<h2>'+e(v.prompt)+'</h2><p>'+(stored?'Sua resposta: '+ABC[stored.choice]+' · '+e(v.options[stored.choice]):'Nenhuma resposta confirmada nesta etapa.')+'</p>'+bars(v)+'<p>Aguarde o professor avançar.</p>';
@@ -113,12 +134,12 @@ function student(){
  else if(v.phase==='question'){
   body=phaseLine(v)+'<h2>'+e(v.prompt)+'</h2>'+timer()+(stored?'<div class="eq-status"><h2>Resposta registrada</h2><p>'+ABC[stored.choice]+' · '+e(v.options[stored.choice])+'</p></div>':'<div class="eq-answers">'+v.options.map((option,i)=>'<button type="button" class="eq-option" data-choice="'+i+'" aria-pressed="'+(selected===i)+'"'+(waiting?' disabled':'')+'><span class="letter">'+ABC[i]+'</span>'+e(option)+'</button>').join('')+'</div>'+(v.confidenceEnabled?'<label class="eq-field"><span>Confiança na resposta (opcional)</span><select id="confidence">'+escOptions([['','Não informar'],...Object.entries(CONF)],confidence)+'</select></label>':'')+button('send','Enviar resposta ↗',true,waiting||selected===null)+'<p class="eq-note">O prazo é validado pelo servidor. A resposta só aparece como registrada após confirmação.</p>');
  }
- show('<div class="student-main">'+head('ATIVIDADE EM SALA','EM QUESTÃO')+classChooser()+body+'</div>');
+ show('<div class="student-main">'+head('ATIVIDADE EM SALA','EM QUESTÃO')+qrBadge()+classChooser()+body+'</div>');
  chooseClassBindings();drawClock();
- on('join',()=>work(async()=>{const k=scopeVersion,out=await fb.acknowledge(cid,v);if(k!==scopeVersion||!synced)return;joined=out;msg(out?'Participação confirmada.':'Participação não confirmada.')}));
- stage.querySelectorAll('[data-choice]').forEach(b=>b.onclick=()=>{selected=Number(b.dataset.choice);for(const t of stage.querySelectorAll('[data-choice]'))t.setAttribute('aria-pressed',String(t===b));if(document.querySelector('#send'))document.querySelector('#send').disabled=false});
+ on('join',()=>work(async()=>{if(!studentActionReady(v,'lobby'))return;const k=scopeVersion,c=cid,out=await fb.acknowledge(c,v);if(k!==scopeVersion||!studentRunCurrent(v))return;joined=out;msg(out?'Participação confirmada.':'Participação não confirmada.')}));
+ stage.querySelectorAll('[data-choice]').forEach(b=>b.onclick=()=>{if(!studentActionReady(v,'question')||stored)return;selected=Number(b.dataset.choice);for(const t of stage.querySelectorAll('[data-choice]'))t.setAttribute('aria-pressed',String(t===b));if(document.querySelector('#send'))document.querySelector('#send').disabled=false});
  document.querySelector('#confidence')?.addEventListener('change',t=>confidence=t.target.value);
- on('send',()=>work(async()=>{const k=scopeVersion,step=v.stepId,r=await fb.answer(cid,v,selected,confidence);if(k!==scopeVersion||!synced||step!==live?.stepId)return;stored=r.saved;msg(r.same?'Resposta confirmada.':'Já havia uma resposta confirmada. A primeira foi preservada.')}));
+ on('send',()=>work(async()=>{if(!studentActionReady(v,'question')||stored||!Number.isInteger(selected))return;const k=scopeVersion,c=cid,step=v.stepId,r=await fb.answer(c,v,selected,confidence);if(k!==scopeVersion||!studentRunCurrent(v)||step!==live?.stepId)return;stored=r.saved;msg(r.same?'Resposta confirmada.':'Já havia uma resposta confirmada. A primeira foi preservada.')}));
 }
 function project(){
  const v=live;
@@ -285,8 +306,9 @@ function render(){
  if(r==='builder'&&editor&&document.forms.metadata)preserveEditor();
  nav.innerHTML=ctx?([...(quizEnabled()?[['student','Estudante']]:[]),['mine','Meus resultados'],...(prepareEnabled()?[['admin','Professor']]:[]),...(quizEnabled()&&canMonitor()?[['monitor','Monitoria']]:[]),...(quizEnabled()&&canProject()?[['project','Projeção']]:[])].map(([n,l])=>'<a href="#'+n+'"'+(r===n?' aria-current="page"':'')+'>'+l+'</a>').join('')+'<button type="button" class="secondary" id="logout">Sair</button>'):'';
  on('logout',async()=>{if(signingOut)return;signingOut=true;resetPrivateState();msg('Encerrando a sessão…');try{await fb.logout()}catch{msg('Não foi possível confirmar a saída. Entre novamente para usar o portal.')}finally{signingOut=false;render()}});
+ if(r==='student'&&requestedQRBlock()===''){show(head('EM QUESTÃO','EM QUESTÃO')+'<h2>Endereço de atividade inválido</h2><p>Leia novamente o QR Code apresentado pelo professor.</p>');return}
  if(!ctx){landing();return}
- if(!routeAllowed(r)){show(head('EM QUESTÃO','EM QUESTÃO')+'<p>O módulo ao vivo não está habilitado.</p>'+actions(prepareEnabled()?link('admin','Professor'):link('mine','Meus resultados')));return}
+ if(!routeAllowed(r)){show(head('EM QUESTÃO','EM QUESTÃO')+qrBadge()+'<p>O módulo ao vivo não está habilitado.</p>'+actions(prepareEnabled()?link('admin','Professor'):link('mine','Meus resultados')));return}
  if(r==='project'){
   if(!canProject()){show(head('EM QUESTÃO','ACESSO RESTRITO')+'<p>A projeção exige autorização para a turma.</p>');return}
   project();
